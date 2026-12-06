@@ -22,6 +22,25 @@ const COMP_NAMES = {
 };
 COMPS.forEach(c => COMP_NAMES[c.id] = c.name);
 
+/* ---------- logos oficiales de las competiciones ---------- */
+let LOGOS = {};
+try { LOGOS = JSON.parse(localStorage.getItem('logos') || '{}'); } catch (e) { }
+function pickLogo(league) {
+  const ls = (league && league.logos) || [];
+  const dark = ls.find(l => (l.rel || []).includes('dark'));
+  return (dark || ls[0] || {}).href || '';
+}
+function saveLogo(id, d) {
+  const url = d && d.leagues && pickLogo(d.leagues[0]);
+  if (url && LOGOS[id] !== url) { LOGOS[id] = url; try { localStorage.setItem('logos', JSON.stringify(LOGOS)); } catch (e) { } return true; }
+  return false;
+}
+const compIcon = c => LOGOS[c.id] ? `<img class="lg" src="${esc(LOGOS[c.id])}" alt="" onerror="this.replaceWith(document.createTextNode('${c.flag}'))">` : c.flag;
+async function loadLogos() {
+  const res = await Promise.all(COMPS.map(c => safe(getJSON(`${BASE}${c.id}/scoreboard`, 15000)).then(d => saveLogo(c.id, d))));
+  if (res.some(Boolean) && state.tab === 'ligas') render(false, true);
+}
+
 const state = {
   tab: localStorage.getItem('tab') || 'madrid',
   comp: localStorage.getItem('comp') || 'esp.1',
@@ -186,6 +205,7 @@ async function renderMadrid(id, silent) {
 
   // partido en directo desde el scoreboard (más actual)
   let liveMatch = null;
+  sbToday.forEach(({ lg, d }) => saveLogo(lg, d));
   sbToday.forEach(({ lg, d }) => (d && d.events || []).forEach(ev => {
     const m = normalize(ev, lg); if (isRM(m) && m.state === 'in') liveMatch = m;
   }));
@@ -254,7 +274,8 @@ async function renderMadrid(id, silent) {
 }
 const live = m => m && m.state === 'in';
 function matchRowWithComp(m) {
-  return `<div class="day-h">${esc(shortDate(m.date))} · ${esc(COMP_NAMES[m.league] || '')}</div>` + matchRow(m);
+  const lg = LOGOS[m.league] ? `<img class="lg" src="${esc(LOGOS[m.league])}" alt="">` : '';
+  return `<div class="day-h comp-h">${esc(shortDate(m.date))} · ${lg}${esc(COMP_NAMES[m.league] || '')}</div>` + matchRow(m);
 }
 function startCountdown() {
   clearInterval(state.countdown);
@@ -285,8 +306,8 @@ async function renderHoy(id, silent) {
     if (!ms.length) return null;
     any = true;
     const liveN = ms.filter(m => m.state === 'in').length; if (liveN) anyLive = true;
-    const logo = d.leagues && d.leagues[0] && d.leagues[0].logos && d.leagues[0].logos[0] && d.leagues[0].logos[0].href;
-    return { liveN, html: `<div class="card"><div class="card-h"><span class="comp-h">${logo ? img(logo) : c.flag} ${esc(c.name)}</span>
+    saveLogo(c.id, d);
+    return { liveN, html: `<div class="card"><div class="card-h"><span class="comp-h">${compIcon(c)} ${esc(c.name)}</span>
       ${liveN ? `<small style="color:var(--live)"><span class="live-dot"></span>${liveN} en directo</small>` : `<small>${ms.length} partidos</small>`}</div>
       ${ms.map(matchRow).join('')}</div>` };
   }).filter(Boolean);
@@ -352,7 +373,7 @@ function weekRange(offset) {
 async function renderLigas(id, silent) {
   const v = $('#view');
   const comp = COMPS.find(c => c.id === state.comp) || COMPS[0];
-  let head = `<div class="chips">${COMPS.map(c => `<button class="chip ${c.id === comp.id ? 'active' : ''}" data-comp="${c.id}">${c.flag} ${esc(c.name)}</button>`).join('')}</div>
+  let head = `<div class="chips">${COMPS.map(c => `<button class="chip ${c.id === comp.id ? 'active' : ''}" data-comp="${c.id}">${compIcon(c)} ${esc(c.name)}</button>`).join('')}</div>
     <div class="seg"><button data-mode="res" class="${state.mode === 'res' ? 'active' : ''}">Resultados</button><button data-mode="tab" class="${state.mode === 'tab' ? 'active' : ''}">Clasificación</button></div>`;
   if (!silent) { v.innerHTML = head + skeleton(5); scrollChip(); }
 
@@ -365,7 +386,7 @@ async function renderLigas(id, silent) {
     if (!kids.length) h = `<div class="card empty">Clasificación no disponible todavía.</div>`;
     kids.forEach(k => {
       const entries = k.standings.entries.slice().sort((a, b) => (statMap(a).rank || 99) - (statMap(b).rank || 99));
-      h += `<div class="card">${kids.length > 1 ? `<div class="card-h">${esc(k.name)}</div>` : `<div class="card-h"><span>${esc(comp.name)}</span><small>${esc(d.season && d.season.displayName || '')}</small></div>`}
+      h += `<div class="card">${kids.length > 1 ? `<div class="card-h">${esc(k.name)}</div>` : `<div class="card-h"><span class="comp-h">${compIcon(comp)} ${esc(comp.name)}</span><small>${esc(d.season && d.season.displayName || '')}</small></div>`}
         <div class="st-wrap">${standingsTable(entries, true, fm)}</div>${legend(entries)}</div>`;
     });
     v.innerHTML = head + h; scrollChip();
@@ -555,3 +576,4 @@ window.onBack = function () {
 };
 
 render();
+loadLogos();

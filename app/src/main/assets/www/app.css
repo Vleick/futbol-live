@@ -168,3 +168,8 @@ table.st{width:100%;border-collapse:collapse;font-size:13px}
 .fm{display:flex;gap:2px}
 .fm i{width:14px;height:14px;border-radius:4px;display:grid;place-items:center;font-style:normal;font-weight:700;font-size:8.5px;color:#fff}
 .st .tm{max-width:170px}
+
+img.lg{width:18px;height:18px;object-fit:contain;display:inline-block;vertical-align:middle}
+.chip img.lg{width:20px;height:20px}
+.chip.active img.lg{filter:drop-shadow(0 0 1px rgba(0,0,0,.4))}
+.day-h.comp-h{display:flex;align-items:center;gap:6px}
