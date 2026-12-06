@@ -177,6 +177,37 @@ function normalize(ev, leagueId) {
 }
 const isRM = m => String(m.home.team.id) === String(FAV.id) || String(m.away.team.id) === String(FAV.id);
 
+/* ---------- canales de TV en España (rama tv-data, actualizada cada hora) ---------- */
+let TV = null;
+function loadTV() {
+  return getJSON('https://raw.githubusercontent.com/Vleick/futbol-live/tv-data/tv.json', 30 * 60000)
+    .then(d => { TV = (d && d.matches || []).map(x => Object.assign(x, { ts: Date.parse(x.t), th: toks(x.h), ta: toks(x.a) })); return TV; })
+    .catch(() => TV);
+}
+function tvFor(m) {
+  if (!TV || !m || !m.home || m.state === 'post') return null;
+  const t = +m.date;
+  const H = toks(m.home.team.displayName || m.home.team.shortDisplayName), H2 = toks(m.home.team.shortDisplayName);
+  const A = toks(m.away.team.displayName || m.away.team.shortDisplayName), A2 = toks(m.away.team.shortDisplayName);
+  let best = null, bs = 0;
+  TV.forEach(x => {
+    if (Math.abs(x.ts - t) > 30 * 3600e3) return;
+    const sh = Math.max(sim(H, x.th), sim(H2, x.th)), sa = Math.max(sim(A, x.ta), sim(A2, x.ta));
+    if (!sh || !sa) return;
+    const sc = sh + sa - Math.abs(x.ts - t) / 864e5;
+    if (sc > bs) { bs = sc; best = x; }
+  });
+  return best && best.ch && best.ch.length ? best.ch : null;
+}
+const chName = n => n.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+const chDial = n => { const x = /\((M\d+)?\s*(O\d+)?\)/.exec(n); return x && (x[1] || x[2]) ? [x[1] && 'Movistar ' + x[1].slice(1), x[2] && 'Orange ' + x[2].slice(1)].filter(Boolean).join(' · ') : ''; };
+function tvChips(chs, max) {
+  if (!chs) return '';
+  const order = { movistar: 0, dazn: 1, rtve: 2, orange: 3, gol: 4, disney: 5, otro: 6 };
+  const list = chs.slice().sort((a, b) => order[a.p] - order[b.p]).slice(0, max || 2);
+  return `<div class="tv">📺 ${list.map(c => `<span class="tv-${esc(c.p)}">${esc(chName(c.n))}</span>`).join('')}${chs.length > list.length ? `<small>+${chs.length - list.length}</small>` : ''}</div>`;
+}
+
 function matchRow(m) {
   const live = m.state === 'in';
   const pre = m.state === 'pre';
@@ -190,6 +221,7 @@ function matchRow(m) {
     <div class="m-teams">
       <div class="m-team ${cls(hw, aw)}">${teamImg(m.home.team)}<span>${esc(teamName(m.home.team))}</span></div>
       <div class="m-team ${cls(aw, hw)}">${teamImg(m.away.team)}<span>${esc(teamName(m.away.team))}</span></div>
+      ${tvChips(tvFor(m))}
     </div>
     <div class="m-scores ${live ? 'live' : ''}">
       <div>${pre ? '' : esc(m.home.score)} ${pen}</div><div>${pre ? '' : esc(m.away.score)} ${pen2}</div>
@@ -300,6 +332,7 @@ async function renderMadrid(id, silent) {
       </div>
       ${live ? '' : `<div class="countdown" id="cd" data-t="${next.date.getTime()}"></div>`}
       ${next.venue ? `<div class="venue">📍 ${esc(next.venue)}</div>` : ''}
+      ${(() => { const c = tvFor(next); return c ? `<div class="tv tv-big">📺 ${c.map(x => `<span class="tv-${esc(x.p)}">${esc(chName(x.n))}</span>`).join('')}</div>` : ''; })()}
     </div>`;
   }
 
@@ -762,6 +795,8 @@ async function openMatch(evId, lg) {
     };
     h += `<div class="card"><div class="card-h">Alineaciones</div><div class="lineups">${col(hr)}${col(ar)}</div></div>`;
   }
+  const tvc = tvFor({ date, state: type.state, home: { team: home.team || {} }, away: { team: away.team || {} } });
+  if (tvc) h = h.replace('</div></div>', '</div></div>' + `<div class="card"><div class="card-h">📺 Dónde verlo en España</div>${tvc.map(c => `<div class="tv-row"><span class="tv-${esc(c.p)}">${esc(chName(c.n))}</span><small>${esc(chDial(c.n))}</small></div>`).join('')}</div>`);
   if (!kev.length && !bx && type.state === 'pre') h += `<div class="card empty">El partido aún no ha empezado.</div>`;
   body.innerHTML = h;
   if (liveNow) { clearTimeout(state.sheetTimer); state.sheetTimer = setTimeout(() => { if (!sheet.classList.contains('hidden')) { delete cache[`${BASE}${lg}/summary?event=${evId}`]; openMatch(evId, lg); } }, 30000); }
@@ -804,7 +839,8 @@ function render(force, silent) {
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
   const btn = $('#refreshBtn'); btn.classList.add('spin');
   const fn = state.tab === 'madrid' ? renderMadrid : state.tab === 'hoy' ? renderHoy : renderLigas;
-  return Promise.resolve(fn(id, silent)).catch(e => { if (id === state.renderId) $('#view').innerHTML = errorBox(); })
+  const tvReady = TV ? loadTV() : Promise.race([loadTV(), new Promise(r => setTimeout(r, 2500))]);
+  return tvReady.then(() => fn(id, silent)).catch(e => { if (id === state.renderId) $('#view').innerHTML = errorBox(); })
     .finally(() => { if (id === state.renderId) btn.classList.remove('spin'); });
 }
 function goComp(c, mode) {
