@@ -57,6 +57,8 @@ const state = {
   comp: localStorage.getItem('comp') || 'esp.1',
   mode: 'res',          // res | tab
   weekOffset: 0,
+  round: {},
+  curRound: null,
   timer: null,
   countdown: null,
   renderId: 0,
@@ -87,7 +89,7 @@ function getJSON(url, maxAge = 20000) {
   } else {
     pr = fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
   }
-  return pr.then(d => { cache[url] = { t: Date.now(), d }; return d; });
+  return pr.then(d => { cache[url] = { t: Date.now(), d, perm: maxAge === Infinity }; return d; });
 }
 const safe = p => p.catch(() => null);
 
@@ -376,6 +378,111 @@ function formBadges(f) {
   }).join('')}</div>`;
 }
 
+/* ---------- jornadas (ESPN no da el número: se calcula) ---------- */
+const ROUNDS_MAX = { 'uefa.champions': 8, 'uefa.europa': 8 };
+const RD = {};
+const isoYmd = s => String(s).slice(0, 10).replace(/-/g, '');
+async function roundCtx(compId) {
+  if (RD[compId]) return RD[compId];
+  const sb = await getJSON(`${BASE}${compId}/scoreboard`, 60000);
+  saveLogo(compId, sb);
+  const raw = (sb.leagues && sb.leagues[0] && sb.leagues[0].calendar) || [];
+  let cal = raw.map(x => typeof x === 'string' ? x : (x && (x.startDate || x.value)) || '').filter(Boolean).map(isoYmd);
+  cal = [...new Set(cal)].sort();
+  if (cal.length < 5) { cal = []; for (let i = -150; i <= 150; i++) { const d = new Date(); d.setDate(d.getDate() + i); cal.push(ymd(d)); } }
+  const t = ymd(new Date());
+  let idx = cal.findIndex(x => x >= t); if (idx < 0) idx = cal.length;
+  return RD[compId] = { compId, cal, byDay: {}, lo: idx, hi: idx - 1 };
+}
+async function loadIdx(c, idxs) {
+  const today = new Date(), t0 = ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 2));
+  const t2 = ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2));
+  await Promise.all(idxs.map(async i => {
+    const day = c.cal[i];
+    const old = day < t0 || day > t2;  // pasado lejano: no cambia
+    const d = await safe(getJSON(`${BASE}${c.compId}/scoreboard?dates=${day}`, day < t0 ? Infinity : old ? 300000 : 15000));
+    if (d) c.byDay[day] = (d.events || []).map(e => normalize(e, c.compId));
+    else if (!c.byDay[day]) c.byDay[day] = null;
+  }));
+}
+async function extend(c, dir, n) {
+  const idxs = [];
+  if (dir < 0) { for (let i = 0; i < n && c.lo > 0; i++) idxs.push(--c.lo); }
+  else { for (let i = 0; i < n && c.hi < c.cal.length - 1; i++) idxs.push(++c.hi); }
+  if (idxs.length) await loadIdx(c, idxs);
+  return idxs.length;
+}
+async function refreshRecent(c) {
+  const t = new Date(); const a = ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1)), b = ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1));
+  const idxs = []; for (let i = c.lo; i <= c.hi; i++) if (c.cal[i] >= a && c.cal[i] <= b) idxs.push(i);
+  if (idxs.length) await loadIdx(c, idxs);
+}
+function computeRounds(c, gp, max) {
+  const all = []; const seen = {};
+  for (let i = c.lo; i <= c.hi; i++) (c.byDay[c.cal[i]] || []).forEach(m => { if (!seen[m.id]) { seen[m.id] = 1; all.push(m); } });
+  all.sort((a, b) => a.date - b.date);
+  const done = m => m.state === 'post' && m.completed;
+  const byTeam = {};
+  all.forEach(m => [m.home.team.id, m.away.team.id].forEach(id => (byTeam[id] = byTeam[id] || []).push(m)));
+  const est = (m, id) => {
+    const g = gp[String(id)]; if (g == null) return null;
+    const list = byTeam[id]; const k = list.indexOf(m);
+    if (done(m)) return g - list.slice(k + 1).filter(done).length;
+    return g + list.slice(0, k).filter(x => !done(x)).length + 1;
+  };
+  all.forEach(m => {
+    const a = est(m, m.home.team.id), b = est(m, m.away.team.id);
+    const r = a == null ? b : b == null ? a : Math.max(a, b);
+    m.round = r != null && r >= 1 && r <= max ? r : null;
+  });
+  // partidos en directo: alinearlos con los de su mismo fin de semana
+  all.filter(m => m.state === 'in' && m.round).forEach(m => {
+    const near = all.filter(x => x !== m && x.round && x.state !== 'in' && Math.abs(x.date - m.date) < 2 * 864e5);
+    const cnt = {}; near.forEach(x => cnt[x.round] = (cnt[x.round] || 0) + 1);
+    const mode = +Object.keys(cnt).sort((p, q) => cnt[q] - cnt[p])[0];
+    if (mode && Math.abs(mode - m.round) === 1) m.round = mode;
+  });
+  return all.filter(m => m.round);
+}
+async function roundsData(compId, want) {
+  const st = await getJSON(`${BASE_ST}${compId}/standings`, 60000);
+  const kids = (st.children || []).filter(k => k.standings && k.standings.entries && k.standings.entries.length);
+  if (kids.length !== 1) return null;
+  const entries = kids[0].standings.entries;
+  const gp = {}; entries.forEach(e => gp[String(e.team.id)] = +statMap(e).gamesPlayed || 0);
+  const max = ROUNDS_MAX[compId] || (entries.length - 1) * 2;
+  if (ROUNDS_MAX[compId] && Object.values(gp).every(g => g >= max)) return null; // fase eliminatoria
+  const c = await roundCtx(compId);
+  if (c.hi < c.lo) { await extend(c, -1, 5); await extend(c, 1, 5); } else await refreshRecent(c);
+  let ms = computeRounds(c, gp, max);
+  let N = want;
+  if (N == null) {
+    const soon = Date.now() + 8 * 864e5;
+    const pend = ms.filter(m => !(m.state === 'post' && m.completed) && m.date < soon && !/Aplazado/.test(m.label)).map(m => m.round);
+    N = pend.length ? Math.min(...pend) : (ms.filter(m => m.state === 'post').map(m => m.round).sort((a, b) => b - a)[0] || Math.max(1, ...Object.values(gp)));
+  }
+  N = Math.max(1, Math.min(max, N));
+  for (let it = 0; it < 30; it++) {
+    ms = computeRounds(c, gp, max);
+    const inN = ms.filter(m => m.round === N);
+    const first = inN.length ? Math.min(...inN.map(m => +m.date)) : null, last = inN.length ? Math.max(...inN.map(m => +m.date)) : null;
+    const backOk = c.lo === 0 || (N > 1 && ms.some(m => m.round < N && (first == null || +m.date <= first)));
+    const fwdOk = c.hi >= c.cal.length - 1 || (N < max && ms.some(m => m.round > N && (last == null || +m.date >= last)));
+    if (backOk && fwdOk) break;
+    let moved = 0;
+    if (!backOk) moved += await extend(c, -1, 6);
+    if (!fwdOk) moved += await extend(c, 1, 6);
+    if (!moved) break;
+  }
+  ms = computeRounds(c, gp, max);
+  return { N, max, ms: ms.filter(m => m.round === N).sort((a, b) => a.date - b.date) };
+}
+function roundNav(N, max, ms) {
+  const f = d => d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+  const span = ms.length ? (ymd(ms[0].date) === ymd(ms[ms.length - 1].date) ? f(ms[0].date) : `${f(ms[0].date)} – ${f(ms[ms.length - 1].date)}`) : '';
+  return `<div class="weeknav"><button data-rd="-1" ${N <= 1 ? 'disabled style="opacity:.3"' : ''}>‹</button><div class="wk">Jornada ${N}<small>${esc(span)}</small></div><button data-rd="1" ${N >= max ? 'disabled style="opacity:.3"' : ''}>›</button></div>`;
+}
+
 /* ---------- pestaña Competiciones ---------- */
 function weekRange(offset) {
   const now = new Date();
@@ -408,6 +515,27 @@ async function renderLigas(id, silent) {
     return;
   }
 
+  // modo jornada
+  let R = null;
+  try { R = await roundsData(comp.id, state.round[comp.id]); } catch (e) { R = null; }
+  if (id !== state.renderId) return;
+  if (R) {
+    state.round[comp.id] = state.round[comp.id] == null ? null : R.N;
+    state.curRound = R.N;
+    let h = roundNav(R.N, R.max, R.ms);
+    if (!R.ms.length) h += `<div class="card empty">No se encontraron partidos de esta jornada.</div>`;
+    else {
+      const byDay = {};
+      R.ms.forEach(m => { const k = ymd(m.date); (byDay[k] = byDay[k] || { d: m.date, ms: [] }).ms.push(m); });
+      h += `<div class="card">${Object.values(byDay).map(g => `<div class="day-h">${esc(dayLabel(g.d))}</div>${g.ms.map(matchRow).join('')}`).join('')}</div>`;
+    }
+    v.innerHTML = head + h; scrollChip();
+    setUpdated();
+    schedule(R.ms.some(m => m.state === 'in'));
+    return;
+  }
+
+  // modo semana (eliminatorias o sin clasificación)
   const { mon, sun } = weekRange(state.weekOffset);
   let d;
   try { d = { events: await daysScoreboard(comp.id, mon, 7, 120000) }; }
@@ -582,7 +710,7 @@ function closeSheet() { $('#sheet').classList.add('hidden'); clearTimeout(state.
 
 /* ---------- navegación ---------- */
 function render(force, silent) {
-  if (force) Object.keys(cache).forEach(k => { if (Date.now() - cache[k].t > 5000) delete cache[k]; });
+  if (force) Object.keys(cache).forEach(k => { if (!cache[k].perm && Date.now() - cache[k].t > 5000) delete cache[k]; });
   const id = ++state.renderId;
   clearInterval(state.countdown);
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
@@ -599,12 +727,13 @@ function goComp(c, mode) {
 window.goComp = goComp; window.render = render; window.jumpToMatches = jumpToMatches;
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-comp],[data-mode],[data-wk],[data-ev],[data-close]');
+  const t = e.target.closest('[data-tab],[data-comp],[data-mode],[data-wk],[data-rd],[data-ev],[data-close]');
   if (!t) return;
   if (t.dataset.close) return closeSheet();
   if (t.dataset.tab) { state.tab = t.dataset.tab; localStorage.setItem('tab', state.tab); window.scrollTo(0, 0); return render(); }
   if (t.dataset.comp) { state.comp = t.dataset.comp; state.weekOffset = 0; localStorage.setItem('comp', state.comp); return render(); }
   if (t.dataset.mode) { state.mode = t.dataset.mode; return render(); }
+  if (t.dataset.rd) { if (t.disabled) return; state.round[state.comp] = (state.curRound || 1) + (+t.dataset.rd); window.scrollTo(0, 0); return render(); }
   if (t.dataset.wk) { state.weekOffset += +t.dataset.wk; return render(); }
   if (t.dataset.ev && t.dataset.lg) return openMatch(t.dataset.ev, t.dataset.lg);
 });
