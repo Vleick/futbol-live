@@ -1,8 +1,18 @@
 'use strict';
 /* Fútbol Live — datos en directo de la API pública de ESPN */
 
-const RM_ID = '86';
-const RM_LOGO = 'https://a.espncdn.com/i/teamlogos/soccer/500/86.png';
+/* ---------- equipo favorito (por defecto Real Madrid) ---------- */
+const DEFAULT_FAV = { id: '86', name: 'Real Madrid', full: 'Real Madrid C.F.', league: 'esp.1' };
+let FAV = DEFAULT_FAV;
+try { FAV = JSON.parse(localStorage.getItem('fav')) || DEFAULT_FAV; } catch (e) { }
+const favLogo = () => FAV.logo || `https://a.espncdn.com/i/teamlogos/soccer/500/${FAV.id}.png`;
+const CUPS = {
+  'esp.1': ['esp.copa_del_rey', 'esp.super_cup'], 'esp.2': ['esp.copa_del_rey'],
+  'eng.1': ['eng.fa', 'eng.league_cup'], 'fra.1': ['fra.coupe_de_france'],
+  'ger.1': ['ger.dfb_pokal'], 'ita.1': ['ita.coppa_italia', 'ita.super_cup'],
+};
+const favComps = () => [FAV.league, 'uefa.champions', 'uefa.europa', 'uefa.europa.conf', ...(CUPS[FAV.league] || [])];
+const DOMESTIC = ['esp.1', 'esp.2', 'eng.1', 'fra.1', 'ger.1', 'ita.1'];
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports/soccer/';
 const BASE_ST = 'https://site.api.espn.com/apis/v2/sports/soccer/';
 
@@ -16,9 +26,10 @@ const COMPS = [
   { id: 'ger.1', name: 'Bundesliga', flag: '🇩🇪' },
   { id: 'ita.1', name: 'Serie A', flag: '🇮🇹' },
 ];
-const RM_COMPS = ['esp.1', 'uefa.champions', 'esp.copa_del_rey', 'esp.super_cup'];
 const COMP_NAMES = {
   'esp.copa_del_rey': 'Copa del Rey', 'esp.super_cup': 'Supercopa de España', 'fifa.cwc': 'Mundial de Clubes',
+  'uefa.europa.conf': 'Conference League', 'eng.fa': 'FA Cup', 'eng.league_cup': 'Carabao Cup', 'fra.coupe_de_france': 'Copa de Francia',
+  'ger.dfb_pokal': 'DFB Pokal', 'ita.coppa_italia': 'Coppa Italia', 'ita.super_cup': 'Supercoppa Italiana',
 };
 COMPS.forEach(c => COMP_NAMES[c.id] = c.name);
 
@@ -129,7 +140,7 @@ function normalize(ev, leagueId) {
     compName: (ev.season && ev.season.slug) || '',
   };
 }
-const isRM = m => String(m.home.team.id) === RM_ID || String(m.away.team.id) === RM_ID;
+const isRM = m => String(m.home.team.id) === String(FAV.id) || String(m.away.team.id) === String(FAV.id);
 
 function matchRow(m) {
   const live = m.state === 'in';
@@ -163,12 +174,12 @@ function schedule(hasLive) {
     hasLive ? 30000 : 120000);
 }
 
-/* ---------- pestaña Real Madrid ---------- */
+/* ---------- pestaña Mi equipo ---------- */
 async function fetchRMSchedule() {
   const reqs = [];
-  RM_COMPS.forEach(lg => {
-    reqs.push(safe(getJSON(`${BASE}${lg}/teams/${RM_ID}/schedule`, 60000)).then(d => ({ lg, d })));
-    reqs.push(safe(getJSON(`${BASE}${lg}/teams/${RM_ID}/schedule?fixture=true`, 60000)).then(d => ({ lg, d })));
+  favComps().forEach(lg => {
+    reqs.push(safe(getJSON(`${BASE}${lg}/teams/${FAV.id}/schedule`, 60000)).then(d => ({ lg, d })));
+    reqs.push(safe(getJSON(`${BASE}${lg}/teams/${FAV.id}/schedule?fixture=true`, 60000)).then(d => ({ lg, d })));
   });
   const res = await Promise.all(reqs);
   const byId = {};
@@ -176,13 +187,15 @@ async function fetchRMSchedule() {
     if (!d || !d.events) return;
     d.events.forEach(ev => {
       const m = normalize(ev, lg);
-      if (!byId[m.id] || m.state !== 'pre') byId[m.id] = m;
+      const old = byId[m.id];
+      if (!old) byId[m.id] = m;
+      else if (old.state === 'pre' && m.state !== 'pre') byId[m.id] = Object.assign(m, { league: old.league });
     });
   });
   return Object.values(byId).sort((a, b) => a.date - b.date);
 }
 function rmResult(m) {
-  const rmHome = String(m.home.team.id) === RM_ID;
+  const rmHome = String(m.home.team.id) === String(FAV.id);
   const a = +(rmHome ? m.home.score : m.away.score), b = +(rmHome ? m.away.score : m.home.score);
   if (a > b) return 'W'; if (a < b) return 'L';
   if (m.home.pen != null && m.away.pen != null) {
@@ -197,9 +210,9 @@ async function renderMadrid(id, silent) {
   if (!silent) v.innerHTML = skeleton(3);
   const [sched, st, sbToday, fmRM] = await Promise.all([
     fetchRMSchedule(),
-    safe(getJSON(`${BASE_ST}esp.1/standings`, 60000)),
-    Promise.all(RM_COMPS.map(lg => safe(getJSON(`${BASE}${lg}/scoreboard`, 15000)).then(d => ({ lg, d })))),
-    formMap('esp.1').catch(() => ({})),
+    safe(getJSON(`${BASE_ST}${FAV.league}/standings`, 60000)),
+    Promise.all(favComps().map(lg => safe(getJSON(`${BASE}${lg}/scoreboard`, 15000)).then(d => ({ lg, d })))),
+    formMap(FAV.league).catch(() => ({})),
   ]);
   if (id !== state.renderId) return;
 
@@ -217,16 +230,17 @@ async function renderMadrid(id, silent) {
   let entry = null, entries = [];
   if (st && st.children) {
     entries = st.children[0].standings.entries;
-    entry = entries.find(e => String(e.team.id) === RM_ID);
+    entry = entries.find(e => String(e.team.id) === String(FAV.id));
   }
   const S = entry ? statMap(entry) : {};
   const form = played.slice(0, 5).reverse().map(rmResult);
   const pos = S.rank || (entry ? entries.indexOf(entry) + 1 : '–');
 
   let h = `<section class="rm-hero">
-    <div class="rm-top">${img(RM_LOGO, 'Real Madrid')}
-      <div><div class="rm-name">REAL MADRID C.F.</div>
-      <div class="rm-sub">${entry ? `${pos}º en LaLiga · ${esc(S.points)} puntos` : 'Temporada en curso'}</div></div>
+    <div class="rm-top">${img(favLogo(), FAV.name)}
+      <div style="flex:1;min-width:0"><div class="rm-name">${esc((FAV.full || FAV.name).toUpperCase())}</div>
+      <div class="rm-sub">${entry ? `${pos}º en ${esc(COMP_NAMES[FAV.league] || '')} · ${esc(S.points)} puntos` : 'Temporada en curso'}</div></div>
+      <button class="fav-btn" onclick="openFavPicker()" aria-label="Cambiar equipo"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
     </div>
     <div class="rm-stats">
       <div class="rm-stat pos"><b>${esc(pos)}º</b><span>Puesto</span></div>
@@ -263,8 +277,8 @@ async function renderMadrid(id, silent) {
   if (entries.length) {
     const i = entries.indexOf(entry);
     const from = Math.max(0, Math.min(i - 2, entries.length - 5));
-    h += `<div class="section-t">LaLiga</div><div class="card">${standingsTable(entries.slice(from, from + 5), false, fmRM)}
-      <div class="legend"><span style="cursor:pointer;color:var(--accent)" onclick="goComp('esp.1','tab')">Ver clasificación completa ›</span></div></div>`;
+    h += `<div class="section-t">${esc(COMP_NAMES[FAV.league] || '')}</div><div class="card">${standingsTable(entries.slice(from, from + 5), false, fmRM)}
+      <div class="legend"><span style="cursor:pointer;color:var(--accent)" onclick="goComp('${FAV.league}','tab')">Ver clasificación completa ›</span></div></div>`;
   }
   if (!sched.length && !entry) h = errorBox();
   v.innerHTML = h;
@@ -274,7 +288,7 @@ async function renderMadrid(id, silent) {
 }
 const live = m => m && m.state === 'in';
 function matchRowWithComp(m) {
-  const lg = LOGOS[m.league] ? `<img class="lg" src="${esc(LOGOS[m.league])}" alt="">` : '';
+  const lg = LOGOS[m.league] ? `<img class="lg" src="${esc(LOGOS[m.league])}" alt="" onerror="this.remove()">` : '';
   return `<div class="day-h comp-h">${esc(shortDate(m.date))} · ${lg}${esc(COMP_NAMES[m.league] || '')}</div>` + matchRow(m);
 }
 function startCountdown() {
@@ -448,7 +462,7 @@ function standingsTable(entries, full, fm) {
   return `<table class="st"><thead><tr><th>#</th><th class="l">Equipo</th><th>PJ</th><th>G</th><th>E</th><th>P</th>${full ? '<th>GF</th><th>GC</th>' : ''}<th>DG</th><th>Pts</th></tr></thead><tbody>
   ${entries.map((e, i) => {
     const S = statMap(e); const col = zoneColor(e);
-    return `<tr class="${String(e.team.id) === RM_ID ? 'rm' : ''}"><td class="pos">${col ? `<i style="background:${esc(col)}"></i>` : ''}${S.rank || i + 1}</td>
+    return `<tr class="${String(e.team.id) === String(FAV.id) ? 'rm' : ''}"><td class="pos">${col ? `<i style="background:${esc(col)}"></i>` : ''}${S.rank || i + 1}</td>
       <td class="l"><div class="tm">${img(logoOf(e.team))}<div class="tn"><span>${esc(e.team.shortDisplayName || e.team.displayName)}</span>${formBadges(fm[String(e.team.id)])}</div></div></td>
       <td>${esc(S.gamesPlayed)}</td><td>${esc(S.wins)}</td><td>${esc(S.ties)}</td><td>${esc(S.losses)}</td>
       ${full ? `<td>${esc(S.pointsFor)}</td><td>${esc(S.pointsAgainst)}</td>` : ''}<td>${esc(S.pointDifferential)}</td><td class="pts">${esc(S.points)}</td></tr>`;
@@ -536,6 +550,34 @@ async function openMatch(evId, lg) {
   body.innerHTML = h;
   if (liveNow) { clearTimeout(state.sheetTimer); state.sheetTimer = setTimeout(() => { if (!sheet.classList.contains('hidden')) { delete cache[`${BASE}${lg}/summary?event=${evId}`]; openMatch(evId, lg); } }, 30000); }
 }
+/* ---------- selector de equipo favorito ---------- */
+async function openFavPicker(lg) {
+  lg = lg || FAV.league;
+  const sheet = $('#sheet'), body = $('#sheetBody');
+  sheet.classList.remove('hidden');
+  const chips = `<div class="d-head"><div style="font-size:17px;font-weight:700">Elige tu equipo favorito</div></div>
+    <div class="chips">${DOMESTIC.map(id => { const c = COMPS.find(x => x.id === id); return `<button class="chip ${id === lg ? 'active' : ''}" onclick="openFavPicker('${id}')">${compIcon(c)} ${esc(c.name)}</button>`; }).join('')}</div>`;
+  body.innerHTML = chips + '<div class="loading">Cargando equipos…</div>';
+  let d;
+  try { d = await getJSON(`${BASE_ST}${lg}/standings`, 600000); } catch (e) { body.innerHTML = chips + errorBox(); return; }
+  const entries = ((d.children || [])[0] || {}).standings ? d.children[0].standings.entries : [];
+  const teams = entries.map(e => e.team).sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '', 'es'));
+  window.__favTeams = {}; teams.forEach(t => window.__favTeams[t.id] = { t, lg });
+  body.innerHTML = chips + `<div class="team-grid">${teams.map(t => `<button class="team-pick ${String(t.id) === String(FAV.id) ? 'sel' : ''}" onclick="pickFav('${esc(t.id)}')">
+    ${img(logoOf(t))}<span>${esc(t.shortDisplayName || t.displayName)}</span></button>`).join('')}</div>`;
+  const a = body.querySelector('.chip.active'); if (a) a.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+function pickFav(id) {
+  const x = window.__favTeams && window.__favTeams[id]; if (!x) return;
+  FAV = { id: String(x.t.id), name: x.t.shortDisplayName || x.t.displayName, full: x.t.displayName, league: x.lg, logo: logoOf(x.t) };
+  if (FAV.id === DEFAULT_FAV.id) FAV.full = DEFAULT_FAV.full;
+  try { localStorage.setItem('fav', JSON.stringify(FAV)); } catch (e) { }
+  closeSheet();
+  state.tab = 'madrid'; localStorage.setItem('tab', 'madrid');
+  window.scrollTo(0, 0); render(true);
+}
+window.openFavPicker = openFavPicker; window.pickFav = pickFav;
+
 function closeSheet() { $('#sheet').classList.add('hidden'); clearTimeout(state.sheetTimer); }
 
 /* ---------- navegación ---------- */

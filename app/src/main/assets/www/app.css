@@ -174,3 +174,10 @@ img.lg{width:18px;height:18px;object-fit:contain;display:inline-block;vertical-a
 .day-h.comp-h{display:flex;align-items:center;gap:6px}
 .st td{padding:7px 3px}
 .m-teams{gap:8px}
+
+.fav-btn{position:relative;z-index:2;width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.1);display:grid;place-items:center;color:#fff;flex:none}
+.team-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-bottom:8px}
+.team-pick{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px}
+.team-pick img{width:44px;height:44px;object-fit:contain}
+.team-pick span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.team-pick.sel{border-color:var(--gold);background:rgba(254,190,16,.12)}
