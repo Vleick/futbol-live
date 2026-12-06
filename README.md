@@ -15,3 +15,6 @@ Ve a **Releases** y descarga `FutbolLive.apk` en el móvil. Cada vez que se sube
 
 ---
 Desarrollado por **Alex Garzón**.
+
+## Versión web (iPhone)
+https://vleick.github.io/futbol-live/ — ábrela en Safari y pulsa Compartir → "Añadir a pantalla de inicio".

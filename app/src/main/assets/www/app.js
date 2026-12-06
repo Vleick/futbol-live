@@ -118,7 +118,7 @@ function crestLookup(name) {
   if (crestMem[name]) return crestMem[name];
   let saved = null; try { saved = localStorage.getItem('crest:' + name); } catch (e) { }
   if (saved) return crestMem[name] = Promise.resolve(saved === '-' ? '' : saved);
-  const wiki = (lang, q) => getJSON(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=120&pilicense=any`, Infinity)
+  const wiki = (lang, q) => getJSON(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=120&pilicense=any&origin=*`, Infinity)
     .then(d => {
       const pages = Object.values((d && d.query && d.query.pages) || {}).sort((x, y) => (x.index || 0) - (y.index || 0));
       const p = pages.find(x => x.thumbnail && /\.(svg|png|gif)/i.test(x.thumbnail.source));
