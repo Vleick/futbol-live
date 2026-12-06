@@ -107,6 +107,39 @@ function logoOf(team) {
   if (team.logos && team.logos.length) return team.logos[0].href;
   return team.id ? 'https://a.espncdn.com/i/teamlogos/soccer/500/' + team.id + '.png' : '';
 }
+/* escudos: ESPN y, si no tiene (equipos de categorías inferiores), Wikipedia */
+const crestMem = {};
+function teamImg(t) {
+  const name = t ? (t.displayName || t.shortDisplayName || t.name || '') : '';
+  const src = logoOf(t) || 'data:,';
+  return `<img src="${esc(src)}" data-tn="${esc(name)}" alt="" loading="lazy" onerror="crestFallback(this)">`;
+}
+function crestLookup(name) {
+  if (crestMem[name]) return crestMem[name];
+  let saved = null; try { saved = localStorage.getItem('crest:' + name); } catch (e) { }
+  if (saved) return crestMem[name] = Promise.resolve(saved === '-' ? '' : saved);
+  const wiki = (lang, q) => getJSON(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=120&pilicense=any`, Infinity)
+    .then(d => {
+      const pages = Object.values((d && d.query && d.query.pages) || {}).sort((x, y) => (x.index || 0) - (y.index || 0));
+      const p = pages.find(x => x.thumbnail && /\.(svg|png|gif)/i.test(x.thumbnail.source));
+      return p ? p.thumbnail.source : '';
+    }).catch(() => null);
+  return crestMem[name] = wiki('es', name + ' club de fútbol')
+    .then(src => src || wiki('en', name + ' football club').then(s2 => s2 || (src === null && s2 === null ? null : s2)))
+    .then(src => { if (src !== null) { try { localStorage.setItem('crest:' + name, src || '-'); } catch (e) { } } else delete crestMem[name]; return src || ''; });
+}
+window.crestFallback = function (el) {
+  el.onerror = null;
+  const name = el.dataset.tn;
+  if (!name || el.dataset.fb) { el.style.visibility = 'hidden'; return; }
+  el.dataset.fb = '1'; el.style.visibility = 'hidden';
+  crestLookup(name).then(src => {
+    if (!src) return;
+    el.onerror = () => { el.style.visibility = 'hidden'; };
+    el.onload = () => { el.style.visibility = 'visible'; };
+    el.src = src;
+  });
+};
 const img = (src, alt = '') => src ? `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" onerror="this.style.visibility='hidden'">` : '<img alt="">';
 function scoreOf(c) {
   if (!c || c.score == null) return '';
@@ -155,8 +188,8 @@ function matchRow(m) {
   return `<div class="match ${isRM(m) ? 'rm' : ''}" data-ev="${esc(m.id)}" data-lg="${esc(m.league)}">
     <div class="m-status ${live ? 'live' : ''}">${live ? '<span class="live-dot"></span>' : ''}${esc(m.label)}</div>
     <div class="m-teams">
-      <div class="m-team ${cls(hw, aw)}">${img(logoOf(m.home.team))}<span>${esc(teamName(m.home.team))}</span></div>
-      <div class="m-team ${cls(aw, hw)}">${img(logoOf(m.away.team))}<span>${esc(teamName(m.away.team))}</span></div>
+      <div class="m-team ${cls(hw, aw)}">${teamImg(m.home.team)}<span>${esc(teamName(m.home.team))}</span></div>
+      <div class="m-team ${cls(aw, hw)}">${teamImg(m.away.team)}<span>${esc(teamName(m.away.team))}</span></div>
     </div>
     <div class="m-scores ${live ? 'live' : ''}">
       <div>${pre ? '' : esc(m.home.score)} ${pen}</div><div>${pre ? '' : esc(m.away.score)} ${pen2}</div>
@@ -260,10 +293,10 @@ async function renderMadrid(id, silent) {
     h += `<div class="card next" data-ev="${esc(next.id)}" data-lg="${esc(next.league)}">
       <div class="comp">${live ? '<span class="live-dot"></span><b style="color:var(--live)">EN DIRECTO</b> · ' : 'PRÓXIMO PARTIDO · '}${esc(COMP_NAMES[next.league] || '')}</div>
       <div class="next-row">
-        <div class="next-team">${img(logoOf(next.home.team))}${esc(teamName(next.home.team))}</div>
+        <div class="next-team">${teamImg(next.home.team)}${esc(teamName(next.home.team))}</div>
         <div class="next-mid">${live ? `<b>${esc(next.home.score)} - ${esc(next.away.score)}</b><span class="lv">${esc(next.label)}</span>`
           : `<b>${hhmm(next.date)}</b>${esc(shortDate(next.date))}`}</div>
-        <div class="next-team">${img(logoOf(next.away.team))}${esc(teamName(next.away.team))}</div>
+        <div class="next-team">${teamImg(next.away.team)}${esc(teamName(next.away.team))}</div>
       </div>
       ${live ? '' : `<div class="countdown" id="cd" data-t="${next.date.getTime()}"></div>`}
       ${next.venue ? `<div class="venue">📍 ${esc(next.venue)}</div>` : ''}
@@ -646,7 +679,7 @@ function standingsTable(entries, full, fm) {
   ${entries.map((e, i) => {
     const S = statMap(e); const col = zoneColor(e);
     return `<tr class="${String(e.team.id) === String(FAV.id) ? 'rm' : ''}"><td class="pos">${col ? `<i style="background:${esc(col)}"></i>` : ''}${S.rank || i + 1}</td>
-      <td class="l"><div class="tm">${img(logoOf(e.team))}<div class="tn"><span>${esc(e.team.shortDisplayName || e.team.displayName)}</span>${formBadges(fm[String(e.team.id)])}</div></div></td>
+      <td class="l"><div class="tm">${teamImg(e.team)}<div class="tn"><span>${esc(e.team.shortDisplayName || e.team.displayName)}</span>${formBadges(fm[String(e.team.id)])}</div></div></td>
       <td>${esc(S.gamesPlayed)}</td><td>${esc(S.wins)}</td><td>${esc(S.ties)}</td><td>${esc(S.losses)}</td>
       ${full ? `<td>${esc(S.pointsFor)}</td><td>${esc(S.pointsAgainst)}</td>` : ''}<td>${esc(S.pointDifferential)}</td><td class="pts">${esc(S.points)}</td></tr>`;
   }).join('')}</tbody></table>`;
@@ -680,9 +713,9 @@ async function openMatch(evId, lg) {
   const homeId = String(home.team && home.team.id);
   let h = `<div class="d-head"><div class="comp">${esc(COMP_NAMES[lg] || '')}${d.gameInfo && d.gameInfo.venue ? ' · ' + esc(d.gameInfo.venue.fullName) : ''}</div>
     <div class="d-score">
-      <div class="t">${img(logoOf(home.team))}${esc(teamName(home.team))}</div>
+      <div class="t">${teamImg(home.team)}${esc(teamName(home.team))}</div>
       <div class="s">${type.state === 'pre' ? 'vs' : `${esc(scoreOf(home))} - ${esc(scoreOf(away))}`}<small class="${liveNow ? 'lv' : ''}">${liveNow ? '<span class="live-dot"></span>' : ''}${esc(stLabel)}</small></div>
-      <div class="t">${img(logoOf(away.team))}${esc(teamName(away.team))}</div>
+      <div class="t">${teamImg(away.team)}${esc(teamName(away.team))}</div>
     </div></div>`;
 
   const kev = (d.keyEvents || []).filter(k => {
@@ -747,7 +780,7 @@ async function openFavPicker(lg) {
   const teams = entries.map(e => e.team).sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '', 'es'));
   window.__favTeams = {}; teams.forEach(t => window.__favTeams[t.id] = { t, lg });
   body.innerHTML = chips + `<div class="team-grid">${teams.map(t => `<button class="team-pick ${String(t.id) === String(FAV.id) ? 'sel' : ''}" onclick="pickFav('${esc(t.id)}')">
-    ${img(logoOf(t))}<span>${esc(t.shortDisplayName || t.displayName)}</span></button>`).join('')}</div>`;
+    ${teamImg(t)}<span>${esc(t.shortDisplayName || t.displayName)}</span></button>`).join('')}</div>`;
   const a = body.querySelector('.chip.active'); if (a) a.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 function pickFav(id) {
