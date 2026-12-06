@@ -1,0 +1,125 @@
+package com.vleick.futbollive;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.Window;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends Activity {
+
+    private WebView webView;
+    private final ExecutorService pool = Executors.newFixedThreadPool(6);
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Window w = getWindow();
+        w.setStatusBarColor(Color.parseColor("#0b0f17"));
+        w.setNavigationBarColor(Color.parseColor("#0b0f17"));
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#0b0f17"));
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setTextZoom(100);
+
+        webView.addJavascriptInterface(new HttpBridge(), "NativeHttp");
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri u = request.getUrl();
+                if ("file".equals(u.getScheme())) return false;
+                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+                return true;
+            }
+        });
+        setContentView(webView);
+        webView.loadUrl("file:///android_asset/www/index.html");
+    }
+
+    /** Peticiones HTTP hechas en nativo (evita problemas de CORS en el WebView). */
+    private class HttpBridge {
+        @JavascriptInterface
+        public void get(final String url, final int id) {
+            pool.execute(() -> {
+                int code = 0;
+                String body = "";
+                HttpURLConnection c = null;
+                try {
+                    if (!url.startsWith("https://")) throw new Exception("solo https");
+                    c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(12000);
+                    c.setReadTimeout(15000);
+                    c.setRequestProperty("Accept", "application/json");
+                    c.setRequestProperty("User-Agent", "FutbolLive/1.0 (Android)");
+                    code = c.getResponseCode();
+                    InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                    if (in != null) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        in.close();
+                        body = out.toString("UTF-8");
+                    }
+                } catch (Exception e) {
+                    code = 0;
+                    body = "";
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+                final String js = "window.__httpCb(" + id + "," + code + "," + JSONObject.quote(body) + ")";
+                webView.post(() -> webView.evaluateJavascript(js, null));
+            });
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        webView.evaluateJavascript("window.onBack && window.onBack()", value -> {
+            if (!"true".equals(value)) MainActivity.super.onBackPressed();
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        webView.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        webView.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        pool.shutdownNow();
+        webView.destroy();
+        super.onDestroy();
+    }
+}

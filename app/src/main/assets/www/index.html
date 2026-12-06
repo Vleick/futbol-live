@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0f17">
+<title>Fútbol Live</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <span class="brand-name">Fútbol <b>Live</b></span>
+  </div>
+  <div class="top-actions">
+    <span id="updated" class="updated"></span>
+    <button id="refreshBtn" class="icon-btn" aria-label="Actualizar">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="view" class="view"></main>
+
+<nav class="bottomnav">
+  <button data-tab="madrid" class="nav-btn active">
+    <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3z"/></svg>
+    <span>Mi equipo</span>
+  </button>
+  <button data-tab="hoy" class="nav-btn">
+    <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 10.4V6h-2v7.6l5.2 3.1 1-1.7-4.2-2.6z"/></svg>
+    <span>Hoy</span>
+  </button>
+  <button data-tab="ligas" class="nav-btn">
+    <svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 4V2h10v2h4v4a5 5 0 0 1-4.5 5 5 5 0 0 1-3.5 2.9V19h4v2H7v-2h4v-3.1A5 5 0 0 1 7.5 13 5 5 0 0 1 3 8V4h4zm0 2H5v2a3 3 0 0 0 2 2.8V6zm12 0h-2v4.8A3 3 0 0 0 19 8V6z"/></svg>
+    <span>Competiciones</span>
+  </button>
+</nav>
+
+<div id="sheet" class="sheet hidden">
+  <div class="sheet-backdrop" data-close="1"></div>
+  <div class="sheet-panel">
+    <div class="sheet-handle" data-close="1"></div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
