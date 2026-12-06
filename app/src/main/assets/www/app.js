@@ -11,7 +11,8 @@ const CUPS = {
   'eng.1': ['eng.fa', 'eng.league_cup'], 'fra.1': ['fra.coupe_de_france'],
   'ger.1': ['ger.dfb_pokal'], 'ita.1': ['ita.coppa_italia', 'ita.super_cup'],
 };
-const favComps = () => [FAV.league, 'uefa.champions', 'uefa.europa', 'uefa.europa.conf', ...(CUPS[FAV.league] || [])];
+const compsFor = lg => [lg, 'uefa.champions', 'uefa.europa', 'uefa.europa.conf', ...(CUPS[lg] || [])];
+const favComps = () => compsFor(FAV.league);
 const DOMESTIC = ['esp.1', 'esp.2', 'eng.1', 'fra.1', 'ger.1', 'ita.1'];
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports/soccer/';
 const BASE_ST = 'https://site.api.espn.com/apis/v2/sports/soccer/';
@@ -294,30 +295,50 @@ async function renderMadrid(id, silent) {
   if (!liveMatch) liveMatch = sched.find(m => m.state === 'in') || null;
   const next = liveMatch || upcoming[0];
 
-  let entry = null, entries = [];
-  if (st && st.children) {
-    entries = st.children[0].standings.entries;
-    entry = entries.find(e => String(e.team.id) === String(FAV.id));
-  }
+  // competiciones en las que juega este año (pastillas de la tarjeta)
+  const compsIn = favComps().filter(c => c === FAV.league || sched.some(m => m.league === c));
+  const hc = state.heroComp && compsIn.includes(state.heroComp) ? state.heroComp : FAV.league;
+  const tableOf = d => {
+    const kids = d && (d.children || []).filter(k => k.standings && k.standings.entries && k.standings.entries.length);
+    return kids && kids.length === 1 ? kids[0].standings.entries : [];
+  };
+  const leagueEntries = tableOf(st);
+  let entries = hc === FAV.league ? leagueEntries : (/^uefa\./.test(hc) ? tableOf(await safe(getJSON(`${BASE_ST}${hc}/standings`, 60000))) : []);
+  if (id !== state.renderId) return;
+  let entry = entries.find(e => String(e.team.id) === String(FAV.id)) || null;
+  if (!entry) entries = [];
   const S = entry ? statMap(entry) : {};
-  const form = played.slice(0, 5).reverse().map(rmResult);
+  const playedC = played.filter(m => m.league === hc), upC = upcoming.filter(m => m.league === hc);
+  const form = playedC.slice(0, 5).reverse().map(rmResult);
   const pos = S.rank || (entry ? entries.indexOf(entry) + 1 : '–');
+  const opp = m => teamName(String(m.home.team.id) === String(FAV.id) ? m.away.team : m.home.team);
+  const res = playedC.map(rmResult);
+  const C = { J: playedC.length, W: res.filter(r => r === 'W').length, D: res.filter(r => r === 'D').length, L: res.filter(r => r === 'L').length,
+    GF: playedC.reduce((t, m) => t + (+(String(m.home.team.id) === String(FAV.id) ? m.home.score : m.away.score) || 0), 0),
+    GA: playedC.reduce((t, m) => t + (+(String(m.home.team.id) === String(FAV.id) ? m.away.score : m.home.score) || 0), 0) };
+  const out = !entry && !upC.length && playedC.length && res[0] === 'L';
+  const cname = COMP_NAMES[hc] || '';
+  let sub;
+  if (entry) sub = `${pos}º en ${esc(cname)} · ${esc(S.points)} puntos`;
+  else if (upC.length) sub = `${esc(cname)} · próximo: ${esc(shortDate(upC[0].date))} vs ${esc(opp(upC[0]))}`;
+  else if (out) sub = `${esc(cname)} · eliminado ante ${esc(opp(playedC[0]))}`;
+  else sub = esc(cname);
+  const shortC = { 'esp.1': 'LaLiga', 'esp.2': 'Segunda', 'uefa.champions': 'Champions', 'uefa.europa': 'Europa League', 'uefa.europa.conf': 'Conference',
+    'esp.copa_del_rey': 'Copa', 'esp.super_cup': 'Supercopa', 'eng.1': 'Premier', 'fra.1': 'Ligue 1', 'ger.1': 'Bundesliga', 'ita.1': 'Serie A' };
+  const tiles = entry ? [[`${pos}º`, 'Puesto', 'pos'], [S.gamesPlayed ?? '–', 'Jugados'], [S.wins ?? '–', 'Ganados', 'w'], [S.ties ?? '–', 'Empates'], [S.losses ?? '–', 'Perdidos', 'l']]
+    : [[C.J, 'Jugados'], [C.W, 'Ganados', 'w'], [C.D, 'Empates'], [C.L, 'Perdidos', 'l'], [out ? 'Fuera' : (C.J || upC.length ? 'Vivo' : '–'), 'Estado', out ? 'l' : 'pos']];
 
   let h = `<section class="rm-hero">
     <div class="rm-top">${img(favLogo(), FAV.name)}
       <div style="flex:1;min-width:0"><div class="rm-name">${esc((FAV.full || FAV.name).toUpperCase())}</div>
-      <div class="rm-sub">${entry ? `${pos}º en ${esc(COMP_NAMES[FAV.league] || '')} · ${esc(S.points)} puntos` : 'Temporada en curso'}</div></div>
+      <div class="rm-sub">${sub}</div></div>
       <button class="fav-btn" onclick="openFavPicker()" aria-label="Cambiar equipo"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
     </div>
-    <div class="rm-stats">
-      <div class="rm-stat pos"><b>${esc(pos)}º</b><span>Puesto</span></div>
-      <div class="rm-stat"><b>${esc(S.gamesPlayed ?? '–')}</b><span>Jugados</span></div>
-      <div class="rm-stat"><b style="color:var(--win)">${esc(S.wins ?? '–')}</b><span>Ganados</span></div>
-      <div class="rm-stat"><b>${esc(S.ties ?? '–')}</b><span>Empates</span></div>
-      <div class="rm-stat"><b style="color:var(--loss)">${esc(S.losses ?? '–')}</b><span>Perdidos</span></div>
-    </div>
+    ${compsIn.length > 1 ? `<div class="hero-comps">${compsIn.map(c => `<button class="hc ${c === hc ? 'active' : ''}" data-hc="${esc(c)}">${LOGOS[c] ? `<img class="lg" src="${esc(LOGOS[c])}" alt="" onerror="this.remove()">` : ''}${esc(shortC[c] || COMP_NAMES[c] || c)}</button>`).join('')}</div>` : ''}
+    <div class="rm-stats">${tiles.map(([v, l, k]) => `<div class="rm-stat ${k === 'pos' ? 'pos' : ''}"><b${k === 'w' ? ' style="color:var(--win)"' : k === 'l' ? ' style="color:var(--loss)"' : ''}>${esc(v)}</b><span>${l}</span></div>`).join('')}</div>
     ${form.length ? `<div class="form">Racha: ${form.map(r => `<i class="f-${r}">${{ W: 'V', D: 'E', L: 'D' }[r]}</i>`).join('')}</div>` : ''}
-    ${entry ? `<div class="form">Goles: ${esc(S.pointsFor)} a favor · ${esc(S.pointsAgainst)} en contra · DG ${esc(S.pointDifferential)}</div>` : ''}
+    ${entry ? `<div class="form">Goles: ${esc(S.pointsFor)} a favor · ${esc(S.pointsAgainst)} en contra · DG ${esc(S.pointDifferential)}</div>`
+      : C.J ? `<div class="form">Goles: ${C.GF} a favor · ${C.GA} en contra</div>` : ''}
   </section>`;
 
   if (next) {
@@ -342,13 +363,16 @@ async function renderMadrid(id, silent) {
   }
   if (played.length) h += `<div class="section-t">Últimos resultados</div><div class="card">${played.slice(0, 10).map(m => matchRowWithComp(m)).join('')}</div>`;
 
-  if (entries.length) {
-    const i = entries.indexOf(entry);
-    const from = Math.max(0, Math.min(i - 2, entries.length - 5));
-    h += `<div class="section-t">${esc(COMP_NAMES[FAV.league] || '')}</div><div class="card">${standingsTable(entries.slice(from, from + 5), false, fmRM)}
-      <div class="legend"><span style="cursor:pointer;color:var(--accent)" onclick="goComp('${FAV.league}','tab')">Ver clasificación completa ›</span></div></div>`;
+  const tComp = entries.length ? hc : FAV.league;
+  const tEntries = entries.length ? entries : leagueEntries;
+  const tEntry = tEntries.find(e => String(e.team.id) === String(FAV.id));
+  if (tEntry) {
+    const i = tEntries.indexOf(tEntry);
+    const from = Math.max(0, Math.min(i - 2, tEntries.length - 5));
+    h += `<div class="section-t">${esc(COMP_NAMES[tComp] || '')}</div><div class="card">${standingsTable(tEntries.slice(from, from + 5), false, tComp === FAV.league ? fmRM : {})}
+      <div class="legend"><span style="cursor:pointer;color:var(--accent)" onclick="goComp('${tComp}','tab')">Ver clasificación completa ›</span></div></div>`;
   }
-  if (!sched.length && !entry) h = errorBox();
+  if (!sched.length && !leagueEntries.length) h = errorBox();
   v.innerHTML = h;
   startCountdown();
   setUpdated();
@@ -801,29 +825,73 @@ async function openMatch(evId, lg) {
   body.innerHTML = h;
   if (liveNow) { clearTimeout(state.sheetTimer); state.sheetTimer = setTimeout(() => { if (!sheet.classList.contains('hidden')) { delete cache[`${BASE}${lg}/summary?event=${evId}`]; openMatch(evId, lg); } }, 30000); }
 }
-/* ---------- selector de equipo favorito ---------- */
-async function openFavPicker(lg) {
-  lg = lg || FAV.league;
+/* ---------- avisos (solo app Android) ---------- */
+const ALERTS_OK = !!(window.NativeHttp && window.NativeHttp.alertsSupported);
+let AL = { pre: true, live: true, sticky: true, post: true, rivals: [] };
+try { AL = Object.assign(AL, JSON.parse(localStorage.getItem('alerts') || '{}')); } catch (e) { }
+function syncAlerts() {
+  if (!ALERTS_OK) return;
+  try { localStorage.setItem('alerts', JSON.stringify(AL)); } catch (e) { }
+  const teams = [{ id: String(FAV.id), name: FAV.name, league: FAV.league, comps: compsFor(FAV.league), fav: true }]
+    .concat(AL.rivals.filter(r => String(r.id) !== String(FAV.id)).map(r => ({ id: String(r.id), name: r.name, league: r.league, comps: compsFor(r.league), fav: false })));
+  try { window.NativeHttp.setAlertConfig(JSON.stringify({ pre: AL.pre, live: AL.live, sticky: AL.sticky, post: AL.post, teams })); } catch (e) { }
+}
+function openAlerts() {
   const sheet = $('#sheet'), body = $('#sheetBody');
   sheet.classList.remove('hidden');
-  const chips = `<div class="d-head"><div style="font-size:17px;font-weight:700">Elige tu equipo favorito</div></div>
-    <div class="chips">${DOMESTIC.map(id => { const c = COMPS.find(x => x.id === id); return `<button class="chip ${id === lg ? 'active' : ''}" onclick="openFavPicker('${id}')">${compIcon(c)} ${esc(c.name)}</button>`; }).join('')}</div>`;
+  const allowed = (() => { try { return window.NativeHttp.notifAllowed(); } catch (e) { return true; } })();
+  const sw = (k, t, d) => `<label class="sw-row"><div><b>${t}</b><small>${d}</small></div><input type="checkbox" ${AL[k] ? 'checked' : ''} onchange="setAlert('${k}', this.checked)"><span class="sw"></span></label>`;
+  body.innerHTML = `<div class="d-head"><div style="font-size:17px;font-weight:700">🔔 Avisos</div><div class="comp">De ${esc(FAV.name)} y los equipos que elijas</div></div>
+    ${allowed ? '' : `<div class="card empty" style="padding:16px">Las notificaciones están desactivadas para la app.<br><button onclick="NativeHttp.requestNotifPermission();setTimeout(openAlerts,1500)">Permitir notificaciones</button></div>`}
+    <div class="card">
+      ${sw('pre', 'Previa y alineación', '1 hora antes: rival, hora y canal · alineación al salir')}
+      ${sw('live', 'Goles y rojas', 'Goles de ambos equipos, rojas, descanso y final')}
+      ${sw('sticky', 'Marcador fijo', 'Notificación que se actualiza durante el partido')}
+      ${sw('post', 'Post-partido', 'Resultado final y cómo queda en la clasificación')}
+    </div>
+    <div class="section-t">Otros equipos que sigues</div>
+    <div class="card">
+      ${AL.rivals.map((r, i) => `<div class="tv-row"><span class="rv">${teamImg({ id: r.id, displayName: r.name, logo: r.logo })}${esc(r.name)}</span><button class="rv-x" onclick="removeRival(${i})">✕</button></div>`).join('')
+      || '<div class="tv-row"><small>Ninguno. De estos equipos te llegan sus goles y el resultado final.</small></div>'}
+      <div class="tv-row"><button class="rv-add" onclick="openFavPicker(null,'rival')">＋ Añadir equipo</button></div>
+    </div>
+    <div class="comp" style="text-align:center;color:var(--muted);font-size:11px;padding:6px 10px 0">Los avisos consultan el marcador solo mientras juegan tus equipos.</div>`;
+}
+function setAlert(k, v) { AL[k] = v; syncAlerts(); }
+function removeRival(i) { AL.rivals.splice(i, 1); syncAlerts(); openAlerts(); }
+window.openAlerts = openAlerts; window.setAlert = setAlert; window.removeRival = removeRival;
+
+/* ---------- selector de equipo favorito ---------- */
+async function openFavPicker(lg, mode) {
+  lg = lg || FAV.league;
+  mode = mode || '';
+  const sheet = $('#sheet'), body = $('#sheetBody');
+  sheet.classList.remove('hidden');
+  const chips = `<div class="d-head"><div style="font-size:17px;font-weight:700">${mode === 'rival' ? 'Añadir equipo a seguir' : 'Elige tu equipo favorito'}</div></div>
+    <div class="chips">${DOMESTIC.map(id => { const c = COMPS.find(x => x.id === id); return `<button class="chip ${id === lg ? 'active' : ''}" onclick="openFavPicker('${id}','${mode}')">${compIcon(c)} ${esc(c.name)}</button>`; }).join('')}</div>`;
   body.innerHTML = chips + '<div class="loading">Cargando equipos…</div>';
   let d;
   try { d = await getJSON(`${BASE_ST}${lg}/standings`, 600000); } catch (e) { body.innerHTML = chips + errorBox(); return; }
   const entries = ((d.children || [])[0] || {}).standings ? d.children[0].standings.entries : [];
   const teams = entries.map(e => e.team).sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '', 'es'));
   window.__favTeams = {}; teams.forEach(t => window.__favTeams[t.id] = { t, lg });
-  body.innerHTML = chips + `<div class="team-grid">${teams.map(t => `<button class="team-pick ${String(t.id) === String(FAV.id) ? 'sel' : ''}" onclick="pickFav('${esc(t.id)}')">
+  body.innerHTML = chips + `<div class="team-grid">${teams.map(t => `<button class="team-pick ${String(t.id) === String(FAV.id) ? 'sel' : ''}" onclick="pickFav('${esc(t.id)}','${mode}')">
     ${teamImg(t)}<span>${esc(t.shortDisplayName || t.displayName)}</span></button>`).join('')}</div>`;
   const a = body.querySelector('.chip.active'); if (a) a.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
-function pickFav(id) {
+function pickFav(id, mode) {
   const x = window.__favTeams && window.__favTeams[id]; if (!x) return;
+  if (mode === 'rival') {
+    if (String(x.t.id) !== String(FAV.id) && !AL.rivals.some(r => String(r.id) === String(x.t.id)))
+      AL.rivals.push({ id: String(x.t.id), name: x.t.shortDisplayName || x.t.displayName, league: x.lg, logo: logoOf(x.t) });
+    syncAlerts(); openAlerts(); return;
+  }
   FAV = { id: String(x.t.id), name: x.t.shortDisplayName || x.t.displayName, full: x.t.displayName, league: x.lg, logo: logoOf(x.t) };
   if (FAV.id === DEFAULT_FAV.id) FAV.full = DEFAULT_FAV.full;
   try { localStorage.setItem('fav', JSON.stringify(FAV)); } catch (e) { }
+  syncAlerts();
   closeSheet();
+  state.heroComp = null;
   state.tab = 'madrid'; localStorage.setItem('tab', 'madrid');
   window.scrollTo(0, 0); render(true);
 }
@@ -851,12 +919,13 @@ function goComp(c, mode) {
 window.goComp = goComp; window.render = render; window.jumpToMatches = jumpToMatches;
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-comp],[data-mode],[data-wk],[data-rd],[data-ev],[data-close]');
+  const t = e.target.closest('[data-tab],[data-comp],[data-mode],[data-wk],[data-rd],[data-hc],[data-ev],[data-close]');
   if (!t) return;
   if (t.dataset.close) return closeSheet();
   if (t.dataset.tab) { state.tab = t.dataset.tab; localStorage.setItem('tab', state.tab); window.scrollTo(0, 0); return render(); }
   if (t.dataset.comp) { state.comp = t.dataset.comp; state.weekOffset = 0; localStorage.setItem('comp', state.comp); return render(); }
   if (t.dataset.mode) { state.mode = t.dataset.mode; return render(); }
+  if (t.dataset.hc) { state.heroComp = t.dataset.hc; return render(false, true); }
   if (t.dataset.rd) { if (t.disabled) return; state.round[state.comp] = (state.curRound || 1) + (+t.dataset.rd); window.scrollTo(0, 0); return render(); }
   if (t.dataset.wk) { state.weekOffset += +t.dataset.wk; return render(); }
   if (t.dataset.ev && t.dataset.lg) return openMatch(t.dataset.ev, t.dataset.lg);
@@ -871,5 +940,10 @@ window.onBack = function () {
 };
 
 if (APP_VER) $('#ver').textContent = 'Fútbol Live v' + APP_VER;
+if (ALERTS_OK) {
+  $('#alertsBtn').style.display = '';
+  syncAlerts();
+  try { if (!localStorage.getItem('notifAsked')) { localStorage.setItem('notifAsked', '1'); window.NativeHttp.requestNotifPermission(); } } catch (e) { }
+}
 render();
 loadLogos();

@@ -57,11 +57,37 @@ public class MainActivity extends Activity {
             }
         });
         setContentView(webView);
+        Alerts.channels(this);
+        new Thread(() -> { try { AlertReceiver.check(getApplicationContext()); } catch (Exception ignored) { } }).start();
         webView.loadUrl("file:///android_asset/www/index.html");
     }
 
     /** Peticiones HTTP hechas en nativo (evita problemas de CORS en el WebView). */
     private class HttpBridge {
+        @JavascriptInterface
+        public boolean alertsSupported() { return true; }
+
+        @JavascriptInterface
+        public void setAlertConfig(String json) {
+            Alerts.prefs(MainActivity.this).edit().putString("config", json).apply();
+            new Thread(() -> { try { AlertReceiver.check(getApplicationContext()); } catch (Exception ignored) { } }).start();
+        }
+
+        @JavascriptInterface
+        public void requestNotifPermission() {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 7));
+            }
+        }
+
+        @JavascriptInterface
+        public boolean notifAllowed() {
+            if (Build.VERSION.SDK_INT >= 33) return checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            return true;
+        }
+
         @JavascriptInterface
         public String version() {
             try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
