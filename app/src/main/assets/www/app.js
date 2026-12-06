@@ -134,7 +134,8 @@ function matchRow(m) {
 const skeleton = n => `<div class="card">${'<div class="skel"></div>'.repeat(n)}</div>`;
 const errorBox = msg => `<div class="card error">${esc(msg || 'No se pudieron cargar los datos.')}<br><button onclick="render(true)">Reintentar</button></div>`;
 
-function setUpdated() { $('#updated').textContent = 'Act. ' + hhmm(new Date()); }
+const APP_VER = (() => { try { return window.NativeHttp && window.NativeHttp.version ? window.NativeHttp.version() : ''; } catch (e) { return ''; } })();
+function setUpdated() { $('#updated').textContent = (APP_VER ? 'v' + APP_VER + ' · ' : '') + 'Act. ' + hhmm(new Date()); }
 
 /* ---------- auto refresco ---------- */
 function schedule(hasLive) {
@@ -175,10 +176,11 @@ function rmResult(m) {
 async function renderMadrid(id, silent) {
   const v = $('#view');
   if (!silent) v.innerHTML = skeleton(3);
-  const [sched, st, sbToday] = await Promise.all([
+  const [sched, st, sbToday, fmRM] = await Promise.all([
     fetchRMSchedule(),
     safe(getJSON(`${BASE_ST}esp.1/standings`, 60000)),
     Promise.all(RM_COMPS.map(lg => safe(getJSON(`${BASE}${lg}/scoreboard`, 15000)).then(d => ({ lg, d })))),
+    formMap('esp.1').catch(() => ({})),
   ]);
   if (id !== state.renderId) return;
 
@@ -241,7 +243,7 @@ async function renderMadrid(id, silent) {
   if (entries.length) {
     const i = entries.indexOf(entry);
     const from = Math.max(0, Math.min(i - 2, entries.length - 5));
-    h += `<div class="section-t">LaLiga</div><div class="card">${standingsTable(entries.slice(from, from + 5), false)}
+    h += `<div class="section-t">LaLiga</div><div class="card">${standingsTable(entries.slice(from, from + 5), false, fmRM)}
       <div class="legend"><span style="cursor:pointer;color:var(--accent)" onclick="goComp('esp.1','tab')">Ver clasificación completa ›</span></div></div>`;
   }
   if (!sched.length && !entry) h = errorBox();
@@ -287,13 +289,56 @@ async function renderHoy(id, silent) {
     return { liveN, html: `<div class="card"><div class="card-h"><span class="comp-h">${logo ? img(logo) : c.flag} ${esc(c.name)}</span>
       ${liveN ? `<small style="color:var(--live)"><span class="live-dot"></span>${liveN} en directo</small>` : `<small>${ms.length} partidos</small>`}</div>
       ${ms.map(matchRow).join('')}</div>` };
-  }).filter(Boolean).sort((a, b) => b.liveN - a.liveN);
+  }).filter(Boolean);
   h += groups.map(g => g.html).join('');
   if (failed === COMPS.length) h = errorBox('Sin conexión. Revisa tu internet.');
   else if (!any) h += `<div class="card empty">Hoy no hay partidos en estas competiciones.</div>`;
   v.innerHTML = h;
   setUpdated();
   schedule(anyLive);
+}
+
+/* ---------- marcadores día a día (la API falla con rangos) ---------- */
+async function daysScoreboard(compId, from, days, maxAge) {
+  const ds = [];
+  for (let i = 0; i < days; i++) ds.push(new Date(from.getFullYear(), from.getMonth(), from.getDate() + i));
+  const res = await Promise.all(ds.map(d => {
+    const today = ymd(d) === ymd(new Date());
+    return safe(getJSON(`${BASE}${compId}/scoreboard?dates=${ymd(d)}`, today ? 15000 : maxAge));
+  }));
+  if (res.every(r => !r)) throw new Error('sin datos');
+  const byId = {};
+  res.forEach(d => d && (d.events || []).forEach(e => byId[e.id] = e));
+  return Object.values(byId);
+}
+async function formMap(compId) {
+  const now = new Date();
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 12);
+  let evs = [];
+  try { evs = await daysScoreboard(compId, from, 20, 600000); } catch (e) { return {}; }
+  const pre = {}, post = {};
+  evs.forEach(ev => {
+    const comp = ev.competitions && ev.competitions[0]; if (!comp) return;
+    const st = ((comp.status || ev.status || {}).type || {}).state;
+    const t = new Date(ev.date);
+    (comp.competitors || []).forEach(c => {
+      if (!c.form || !c.team) return;
+      const id = String(c.team.id);
+      if (st === 'pre') { if (!pre[id] || t < pre[id].t) pre[id] = { t, f: c.form }; }
+      else if (!post[id] || t > post[id].t) post[id] = { t, f: c.form };
+    });
+  });
+  const out = {};
+  Object.keys(post).forEach(k => out[k] = post[k].f);
+  Object.keys(pre).forEach(k => out[k] = pre[k].f);
+  return out;
+}
+function formBadges(f) {
+  if (!f) return '';
+  return `<div class="fm">${f.slice(-5).split('').map(ch => {
+    const r = { W: 'W', D: 'D', L: 'L' }[ch]; if (!r) return '';
+    return `<i class="f-${r}">${{ W: 'V', D: 'E', L: 'D' }[r]}</i>`;
+  }).join('')}</div>`;
 }
 
 /* ---------- pestaña Competiciones ---------- */
@@ -312,8 +357,8 @@ async function renderLigas(id, silent) {
   if (!silent) { v.innerHTML = head + skeleton(5); scrollChip(); }
 
   if (state.mode === 'tab') {
-    let d;
-    try { d = await getJSON(`${BASE_ST}${comp.id}/standings`, 60000); } catch (e) { if (id === state.renderId) { v.innerHTML = head + errorBox(); scrollChip(); } return; }
+    let d, fm = {};
+    try { [d, fm] = await Promise.all([getJSON(`${BASE_ST}${comp.id}/standings`, 60000), formMap(comp.id).catch(() => ({}))]); } catch (e) { if (id === state.renderId) { v.innerHTML = head + errorBox(); scrollChip(); } return; }
     if (id !== state.renderId) return;
     const kids = (d.children || []).filter(k => k.standings && k.standings.entries && k.standings.entries.length);
     let h = '';
@@ -321,7 +366,7 @@ async function renderLigas(id, silent) {
     kids.forEach(k => {
       const entries = k.standings.entries.slice().sort((a, b) => (statMap(a).rank || 99) - (statMap(b).rank || 99));
       h += `<div class="card">${kids.length > 1 ? `<div class="card-h">${esc(k.name)}</div>` : `<div class="card-h"><span>${esc(comp.name)}</span><small>${esc(d.season && d.season.displayName || '')}</small></div>`}
-        <div class="st-wrap">${standingsTable(entries, true)}</div>${legend(entries)}</div>`;
+        <div class="st-wrap">${standingsTable(entries, true, fm)}</div>${legend(entries)}</div>`;
     });
     v.innerHTML = head + h; scrollChip();
     setUpdated(); schedule(false);
@@ -329,9 +374,8 @@ async function renderLigas(id, silent) {
   }
 
   const { mon, sun } = weekRange(state.weekOffset);
-  const range = `${ymd(mon)}-${ymd(sun)}`;
   let d;
-  try { d = await getJSON(`${BASE}${comp.id}/scoreboard?dates=${range}&limit=300`, state.weekOffset === 0 ? 15000 : 120000); }
+  try { d = { events: await daysScoreboard(comp.id, mon, 7, 120000) }; }
   catch (e) { if (id === state.renderId) { v.innerHTML = head + weekNav(mon, sun) + errorBox(); scrollChip(); } return; }
   if (id !== state.renderId) return;
   const ms = (d.events || []).map(e => normalize(e, comp.id)).sort((a, b) => a.date - b.date);
@@ -354,8 +398,8 @@ function weekNav(mon, sun) {
 async function jumpToMatches() {
   for (let i = 1; i <= 8; i++) {
     const { mon, sun } = weekRange(state.weekOffset + i);
-    const d = await safe(getJSON(`${BASE}${state.comp}/scoreboard?dates=${ymd(mon)}-${ymd(sun)}&limit=300`, 120000));
-    if (d && d.events && d.events.length) { state.weekOffset += i; render(); return; }
+    const evs = await daysScoreboard(state.comp, mon, 7, 120000).catch(() => []);
+    if (evs.length) { state.weekOffset += i; render(); return; }
   }
 }
 function scrollChip() { const a = document.querySelector('.chip.active'); if (a) a.scrollIntoView({ inline: 'center', block: 'nearest' }); }
@@ -378,12 +422,13 @@ function zoneColor(e) {
   let c = String(e.note.color).replace(/^#+/, '');
   return '#' + c;
 }
-function standingsTable(entries, full) {
+function standingsTable(entries, full, fm) {
+  fm = fm || {};
   return `<table class="st"><thead><tr><th>#</th><th class="l">Equipo</th><th>PJ</th><th>G</th><th>E</th><th>P</th>${full ? '<th>GF</th><th>GC</th>' : ''}<th>DG</th><th>Pts</th></tr></thead><tbody>
   ${entries.map((e, i) => {
     const S = statMap(e); const col = zoneColor(e);
     return `<tr class="${String(e.team.id) === RM_ID ? 'rm' : ''}"><td class="pos">${col ? `<i style="background:${esc(col)}"></i>` : ''}${S.rank || i + 1}</td>
-      <td class="l"><div class="tm">${img(logoOf(e.team))}<span>${esc(e.team.shortDisplayName || e.team.displayName)}</span></div></td>
+      <td class="l"><div class="tm">${img(logoOf(e.team))}<div class="tn"><span>${esc(e.team.shortDisplayName || e.team.displayName)}</span>${formBadges(fm[String(e.team.id)])}</div></div></td>
       <td>${esc(S.gamesPlayed)}</td><td>${esc(S.wins)}</td><td>${esc(S.ties)}</td><td>${esc(S.losses)}</td>
       ${full ? `<td>${esc(S.pointsFor)}</td><td>${esc(S.pointsAgainst)}</td>` : ''}<td>${esc(S.pointDifferential)}</td><td class="pts">${esc(S.points)}</td></tr>`;
   }).join('')}</tbody></table>`;

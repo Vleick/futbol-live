@@ -63,6 +63,12 @@ public class MainActivity extends Activity {
     /** Peticiones HTTP hechas en nativo (evita problemas de CORS en el WebView). */
     private class HttpBridge {
         @JavascriptInterface
+        public String version() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+            catch (Exception e) { return ""; }
+        }
+
+        @JavascriptInterface
         public void get(final String url, final int id) {
             pool.execute(() -> {
                 int code = 0;

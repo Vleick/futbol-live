@@ -163,3 +163,8 @@ table.st{width:100%;border-collapse:collapse;font-size:13px}
 @keyframes shimmer{to{background-position:-200% 0}}
 @keyframes fade{from{opacity:0}}
 @keyframes up{from{transform:translateY(40px);opacity:.4}}
+
+.st .tn{display:flex;flex-direction:column;gap:3px;min-width:0}
+.fm{display:flex;gap:2px}
+.fm i{width:14px;height:14px;border-radius:4px;display:grid;place-items:center;font-style:normal;font-weight:700;font-size:8.5px;color:#fff}
+.st .tm{max-width:170px}
