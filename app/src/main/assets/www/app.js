@@ -89,7 +89,7 @@ function getJSON(url, maxAge = 20000) {
   } else {
     pr = fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
   }
-  return pr.then(d => { cache[url] = { t: Date.now(), d, perm: maxAge === Infinity }; return d; });
+  return pr.then(d => { cache[url] = { t: Date.now(), d, perm: maxAge > 60000 }; return d; });
 }
 const safe = p => p.catch(() => null);
 
@@ -378,104 +378,159 @@ function formBadges(f) {
   }).join('')}</div>`;
 }
 
-/* ---------- jornadas (ESPN no da el número: se calcula) ---------- */
+/* ---------- jornadas ----------
+ * ESPN no da el número de jornada. Para LaLiga, Premier, Bundesliga, Serie A y Ligue 1 se usa
+ * el calendario oficial de openfootball (emparejamientos por jornada). Para el resto se calcula
+ * con rounds.js a partir de las fechas.
+ */
 const ROUNDS_MAX = { 'uefa.champions': 8, 'uefa.europa': 8 };
+const OF_CODE = { 'esp.1': 'es.1', 'esp.2': 'es.2', 'eng.1': 'en.1', 'ger.1': 'de.1', 'ita.1': 'it.1', 'fra.1': 'fr.1' };
 const RD = {};
 const isoYmd = s => String(s).slice(0, 10).replace(/-/g, '');
-async function roundCtx(compId) {
-  if (RD[compId]) return RD[compId];
-  const sb = await getJSON(`${BASE}${compId}/scoreboard`, 60000);
-  saveLogo(compId, sb);
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const ymdToDate = s => new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8));
+function seasonStr() { const d = new Date(); const y = d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1; return `${y}-${String(y + 1).slice(2)}`; }
+
+// --- marcadores por día con caché permanente para días pasados ---
+function lsGetDay(comp, day) {
+  try { const x = JSON.parse(localStorage.getItem(`sb:${comp}:${day}`)); if (!x) return null; x.forEach(m => m.date = new Date(m.date)); return x; } catch (e) { return null; }
+}
+function lsSetDay(comp, day, ms) { try { localStorage.setItem(`sb:${comp}:${day}`, JSON.stringify(ms)); } catch (e) { } }
+async function dayMatches(comp, day) {
+  const t = new Date(); const old = day < ymd(addDays(t, -2));
+  if (old) { const c = lsGetDay(comp, day); if (c) return c; }
+  const d = await getJSON(`${BASE}${comp}/scoreboard?dates=${day}`, old ? Infinity : (day > ymd(addDays(t, 2)) ? 300000 : 15000));
+  const ms = (d.events || []).map(e => normalize(e, comp));
+  if (old && ms.every(m => m.state !== 'in')) lsSetDay(comp, day, ms);
+  return ms;
+}
+async function matchesForDays(comp, days) {
+  const res = await Promise.all([...new Set(days)].map(d => dayMatches(comp, d).catch(() => null)));
+  if (res.length && res.every(r => r == null)) throw new Error('sin datos');
+  const byId = {}; res.forEach(r => (r || []).forEach(m => byId[m.id] = m));
+  return Object.values(byId);
+}
+async function calendarOf(comp) {
+  if (RD[comp] && RD[comp].cal) return RD[comp].cal;
+  const sb = await getJSON(`${BASE}${comp}/scoreboard`, 60000);
+  saveLogo(comp, sb);
   const raw = (sb.leagues && sb.leagues[0] && sb.leagues[0].calendar) || [];
   let cal = raw.map(x => typeof x === 'string' ? x : (x && (x.startDate || x.value)) || '').filter(Boolean).map(isoYmd);
   cal = [...new Set(cal)].sort();
-  if (cal.length < 5) { cal = []; for (let i = -150; i <= 150; i++) { const d = new Date(); d.setDate(d.getDate() + i); cal.push(ymd(d)); } }
-  const t = ymd(new Date());
-  let idx = cal.findIndex(x => x >= t); if (idx < 0) idx = cal.length;
-  return RD[compId] = { compId, cal, byDay: {}, lo: idx, hi: idx - 1 };
+  (RD[comp] = RD[comp] || {}).cal = cal;
+  return cal;
 }
-async function loadIdx(c, idxs) {
-  const today = new Date(), t0 = ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 2));
-  const t2 = ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2));
-  await Promise.all(idxs.map(async i => {
-    const day = c.cal[i];
-    const old = day < t0 || day > t2;  // pasado lejano: no cambia
-    const d = await safe(getJSON(`${BASE}${c.compId}/scoreboard?dates=${day}`, day < t0 ? Infinity : old ? 300000 : 15000));
-    if (d) c.byDay[day] = (d.events || []).map(e => normalize(e, c.compId));
-    else if (!c.byDay[day]) c.byDay[day] = null;
-  }));
+
+// --- emparejar nombres ESPN <-> openfootball ---
+const STOP = new Set('fc cf ac as ss ssc us afc cd ud sd rc rcd ca club de del la le les the calcio balompie futbol football sad ogc vfl vfb tsg sv sc fsv bc'.split(' '));
+const ALIAS = { munchen: 'munich', koln: 'cologne', milano: 'milan', internazionale: 'inter', lyonnais: 'lyon', saint: 'st', 'st.': 'st', hotspur: 'tottenham', wanderers: 'wolverhampton' };
+function toks(n) {
+  return String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+    .filter(w => w && !STOP.has(w) && !/^\d+$/.test(w)).map(w => ALIAS[w] || w);
 }
-async function extend(c, dir, n) {
-  const idxs = [];
-  if (dir < 0) { for (let i = 0; i < n && c.lo > 0; i++) idxs.push(--c.lo); }
-  else { for (let i = 0; i < n && c.hi < c.cal.length - 1; i++) idxs.push(++c.hi); }
-  if (idxs.length) await loadIdx(c, idxs);
-  return idxs.length;
+function sim(A, B) {
+  let m = 0; const used = new Set();
+  A.forEach(a => { const j = B.findIndex((b, k) => !used.has(k) && (a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))))); if (j >= 0) { used.add(j); m++; } });
+  return m ? m / (A.length + B.length - m) : 0;
 }
-async function refreshRecent(c) {
-  const t = new Date(); const a = ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1)), b = ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1));
-  const idxs = []; for (let i = c.lo; i <= c.hi; i++) if (c.cal[i] >= a && c.cal[i] <= b) idxs.push(i);
-  if (idxs.length) await loadIdx(c, idxs);
-}
-function computeRounds(c, gp, max) {
-  const all = []; const seen = {};
-  for (let i = c.lo; i <= c.hi; i++) (c.byDay[c.cal[i]] || []).forEach(m => { if (!seen[m.id]) { seen[m.id] = 1; all.push(m); } });
-  all.sort((a, b) => a.date - b.date);
-  const done = m => m.state === 'post' && m.completed;
-  const byTeam = {};
-  all.forEach(m => [m.home.team.id, m.away.team.id].forEach(id => (byTeam[id] = byTeam[id] || []).push(m)));
-  const est = (m, id) => {
-    const g = gp[String(id)]; if (g == null) return null;
-    const list = byTeam[id]; const k = list.indexOf(m);
-    if (done(m)) return g - list.slice(k + 1).filter(done).length;
-    return g + list.slice(0, k).filter(x => !done(x)).length + 1;
-  };
-  all.forEach(m => {
-    const a = est(m, m.home.team.id), b = est(m, m.away.team.id);
-    const r = a == null ? b : b == null ? a : Math.max(a, b);
-    m.round = r != null && r >= 1 && r <= max ? r : null;
+function mapTeams(espnTeams, ofNames) {
+  const pairs = [];
+  espnTeams.forEach(t => {
+    const A = toks(t.displayName), A2 = toks(t.shortDisplayName);
+    ofNames.forEach(o => { const B = toks(o); pairs.push({ id: String(t.id), o, s: Math.max(sim(A, B), sim(A2, B)) }); });
   });
-  // partidos en directo: alinearlos con los de su mismo fin de semana
-  all.filter(m => m.state === 'in' && m.round).forEach(m => {
-    const near = all.filter(x => x !== m && x.round && x.state !== 'in' && Math.abs(x.date - m.date) < 2 * 864e5);
-    const cnt = {}; near.forEach(x => cnt[x.round] = (cnt[x.round] || 0) + 1);
-    const mode = +Object.keys(cnt).sort((p, q) => cnt[q] - cnt[p])[0];
-    if (mode && Math.abs(mode - m.round) === 1) m.round = mode;
-  });
-  return all.filter(m => m.round);
+  pairs.sort((x, y) => y.s - x.s);
+  const e2o = {}, o2e = {};
+  pairs.forEach(p => { if (p.s > 0 && !e2o[p.id] && !o2e[p.o]) { e2o[p.id] = p.o; o2e[p.o] = p.id; } });
+  const le = espnTeams.map(t => String(t.id)).filter(id => !e2o[id]), lo = ofNames.filter(o => !o2e[o]);
+  if (le.length === 1 && lo.length === 1) { e2o[le[0]] = lo[0]; o2e[lo[0]] = le[0]; }
+  return { e2o, o2e };
 }
+async function ofFixtures(comp) {
+  const code = OF_CODE[comp]; if (!code) return null;
+  const d = await getJSON(`https://raw.githubusercontent.com/openfootball/football.json/master/${seasonStr()}/${code}.json`, 6 * 3600e3);
+  const ms = (d && d.matches || []).filter(m => m.team1 && m.team2 && /\d/.test(m.round || ''));
+  return ms.length > 50 ? ms : null;
+}
+
+// --- elegir jornada actual: la primera con partidos pendientes que no sea un partido suelto ---
+function pickCurrent(evs, roundOf, max) {
+  const now = Date.now(), cnt = {};
+  evs.forEach(m => {
+    const r = roundOf(m); if (!r) return;
+    const done = m.state === 'post' && m.completed;
+    if (!done && m.date - now < 8 * 864e5 && !/Aplazado/.test(m.label)) cnt[r] = cnt[r] || { p: 0, f: 0 }, cnt[r].p++;
+    else if (done && now - m.date < 5 * 864e5) cnt[r] = cnt[r] || { p: 0, f: 0 }, cnt[r].f++;
+  });
+  const pend = Object.keys(cnt).map(Number).filter(r => cnt[r].p > 0 && cnt[r].p + cnt[r].f >= 3).sort((a, b) => a - b);
+  if (pend.length) return pend[0];
+  const fin = Object.keys(cnt).map(Number).filter(r => cnt[r].f >= 3).sort((a, b) => b - a);
+  return fin.length ? fin[0] : null;
+}
+
 async function roundsData(compId, want) {
   const st = await getJSON(`${BASE_ST}${compId}/standings`, 60000);
   const kids = (st.children || []).filter(k => k.standings && k.standings.entries && k.standings.entries.length);
   if (kids.length !== 1) return null;
   const entries = kids[0].standings.entries;
-  const gp = {}; entries.forEach(e => gp[String(e.team.id)] = +statMap(e).gamesPlayed || 0);
+  const teams = entries.map(e => e.team);
+  const gp = entries.map(e => +statMap(e).gamesPlayed || 0);
   const max = ROUNDS_MAX[compId] || (entries.length - 1) * 2;
-  if (ROUNDS_MAX[compId] && Object.values(gp).every(g => g >= max)) return null; // fase eliminatoria
-  const c = await roundCtx(compId);
-  if (c.hi < c.lo) { await extend(c, -1, 5); await extend(c, 1, 5); } else await refreshRecent(c);
-  let ms = computeRounds(c, gp, max);
+  if (ROUNDS_MAX[compId] && gp.every(g => g >= max)) return null; // ya en eliminatorias
+  const today = new Date();
+  const of = await safe(ofFixtures(compId));
+  return of ? roundsOpenfootball(compId, want, teams, of, max, today) : roundsComputed(compId, want, teams, max, today, gp);
+}
+
+async function roundsOpenfootball(compId, want, teams, of, max, today) {
+  const ofNames = [...new Set(of.flatMap(m => [m.team1, m.team2]))];
+  const { e2o, o2e } = mapTeams(teams, ofNames);
+  const rOf = {}; of.forEach(m => rOf[m.team1 + '|' + m.team2] = +String(m.round).replace(/\D/g, ''));
+  const roundOf = m => rOf[e2o[String(m.home.team.id)] + '|' + e2o[String(m.away.team.id)]] || rOf[e2o[String(m.away.team.id)] + '|' + e2o[String(m.home.team.id)]] || null;
   let N = want;
   if (N == null) {
-    const soon = Date.now() + 8 * 864e5;
-    const pend = ms.filter(m => !(m.state === 'post' && m.completed) && m.date < soon && !/Aplazado/.test(m.label)).map(m => m.round);
-    N = pend.length ? Math.min(...pend) : (ms.filter(m => m.state === 'post').map(m => m.round).sort((a, b) => b - a)[0] || Math.max(1, ...Object.values(gp)));
+    const days = []; for (let i = -5; i <= 8; i++) days.push(ymd(addDays(today, i)));
+    const evs = await matchesForDays(compId, days).catch(() => []);
+    N = pickCurrent(evs, roundOf, max) || 1;
   }
   N = Math.max(1, Math.min(max, N));
-  for (let it = 0; it < 30; it++) {
-    ms = computeRounds(c, gp, max);
-    const inN = ms.filter(m => m.round === N);
-    const first = inN.length ? Math.min(...inN.map(m => +m.date)) : null, last = inN.length ? Math.max(...inN.map(m => +m.date)) : null;
-    const backOk = c.lo === 0 || (N > 1 && ms.some(m => m.round < N && (first == null || +m.date <= first)));
-    const fwdOk = c.hi >= c.cal.length - 1 || (N < max && ms.some(m => m.round > N && (last == null || +m.date >= last)));
-    if (backOk && fwdOk) break;
-    let moved = 0;
-    if (!backOk) moved += await extend(c, -1, 6);
-    if (!fwdOk) moved += await extend(c, 1, 6);
-    if (!moved) break;
+  const ofN = of.filter(m => +String(m.round).replace(/\D/g, '') === N);
+  const days = [];
+  ofN.forEach(m => { if (!m.date) return; const d = new Date(m.date + 'T12:00:00'); for (let i = -2; i <= 2; i++) days.push(ymd(addDays(d, i))); });
+  const evs = days.length ? await matchesForDays(compId, days) : [];
+  const teamById = {}; teams.forEach(t => teamById[String(t.id)] = t);
+  const ms = ofN.map(o => {
+    const ev = evs.find(m => roundOf(m) === N && ((e2o[String(m.home.team.id)] === o.team1 && e2o[String(m.away.team.id)] === o.team2) || (e2o[String(m.home.team.id)] === o.team2 && e2o[String(m.away.team.id)] === o.team1)));
+    if (ev) return ev;
+    // partido sin fecha confirmada en ESPN: se muestra con los datos del calendario oficial
+    const h = teamById[o2e[o.team1]] || { displayName: o.team1 }, a = teamById[o2e[o.team2]] || { displayName: o.team2 };
+    const date = new Date((o.date || '2100-01-01') + 'T' + (o.time || '12:00') + ':00');
+    const past = date < addDays(today, -1);
+    return { id: 'of' + o.team1 + o.team2, league: compId, date, state: 'pre', completed: false,
+      label: past ? 'Aplazado' : 'Por conf.', home: { team: h, score: '' }, away: { team: a, score: '' }, fake: true };
+  });
+  return { N, max, ms: ms.sort((a, b) => a.date - b.date) };
+}
+
+async function roundsComputed(compId, want, teams, max, today, gp) {
+  const cal = await calendarOf(compId);
+  const inLeague = new Set(teams.map(t => String(t.id)));
+  let hi = cal.findIndex(x => x > ymd(addDays(today, 10))); if (hi < 0) hi = cal.length;
+  let res;
+  for (let it = 0; it < 20; it++) {
+    const evs = (await matchesForDays(compId, cal.slice(0, hi)))
+      .filter(m => inLeague.has(String(m.home.team.id)) && inLeague.has(String(m.away.team.id)));
+    const r = window.computeRoundsFromMatches(evs.map(m => ({ id: m.id, t: +m.date, h: String(m.home.team.id), a: String(m.away.team.id) })), { teams: teams.length, dropLoose: !!ROUNDS_MAX[compId] });
+    // en Champions/Europa no hay partidos sueltos: lo que no encaja (previas, eliminatorias) se descarta
+    const roundOf = m => { const x = r[m.id]; return x && x <= max ? x : null; };
+    let N = want != null ? want : (pickCurrent(evs, roundOf, max) || Math.max(1, ...gp));
+    N = Math.max(1, Math.min(max, N));
+    const maxR = Math.max(0, ...Object.values(r));
+    res = { N, max, ms: evs.filter(m => roundOf(m) === N).sort((a, b) => a.date - b.date) };
+    if (maxR > N || hi >= cal.length) break;
+    hi = Math.min(cal.length, hi + 8);
   }
-  ms = computeRounds(c, gp, max);
-  return { N, max, ms: ms.filter(m => m.round === N).sort((a, b) => a.date - b.date) };
+  return res;
 }
 function roundNav(N, max, ms) {
   const f = d => d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
