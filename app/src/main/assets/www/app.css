@@ -22,7 +22,10 @@ img{display:block}
 .icon-btn:active{background:var(--card)}
 .icon-btn.spin svg{animation:spin .8s linear infinite}
 
-.view{padding:calc(64px + var(--safe-top)) 12px calc(84px + var(--safe-bottom));min-height:100vh}
+.view{padding:calc(64px + var(--safe-top)) 12px 4px;min-height:calc(100vh - 140px)}
+.credit{text-align:center;font-size:12px;color:var(--muted);padding:14px 12px calc(92px + var(--safe-bottom))}
+.credit b{color:var(--text);font-weight:600}
+.credit span{display:block;font-size:11px;margin-top:3px;opacity:.7}
 
 .bottomnav{position:fixed;bottom:0;left:0;right:0;z-index:20;display:flex;justify-content:space-around;
   padding:6px 8px calc(6px + var(--safe-bottom));background:rgba(11,15,23,.95);backdrop-filter:blur(12px);border-top:1px solid var(--line)}

@@ -617,5 +617,6 @@ window.onBack = function () {
   return false;
 };
 
+if (APP_VER) $('#ver').textContent = 'Fútbol Live v' + APP_VER;
 render();
 loadLogos();

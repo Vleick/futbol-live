@@ -12,3 +12,6 @@ Datos: API pública de ESPN (sin clave).
 
 ## Descargar
 Ve a **Releases** y descarga `FutbolLive.apk` en el móvil. Cada vez que se sube un cambio a `main`, GitHub Actions compila y publica una versión nueva.
+
+---
+Desarrollado por **Alex Garzón**.
