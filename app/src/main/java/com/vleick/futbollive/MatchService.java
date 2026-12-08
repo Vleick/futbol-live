@@ -142,6 +142,7 @@ public class MatchService extends Service {
         String day = Alerts.ymd(now);
 
         List<String> lines = new ArrayList<>();
+        String firstEv = null, firstLg = null; boolean firstIsLive = false;
         boolean anyLive = false, keep = false;
         long nextKo = Long.MAX_VALUE;
 
@@ -175,10 +176,11 @@ public class MatchService extends Service {
                     nextKo = Math.min(nextKo, ko);
                     String vs = tname(h) + " – " + tname(a);
                     lines.add(vs + " · " + Alerts.hhmm(ko));
+                    if (firstEv == null || (fav && !firstIsLive)) { firstEv = id; firstLg = comp; }
                     if (fav && pre && !mem.optBoolean("pre")) {
                         String tv = Alerts.tvFor(tname(h), tname(a), ko);
                         Alerts.notify(c, nid + 1, Alerts.CH_PRE, "⚽ Hoy juega: " + vs,
-                                "A las " + Alerts.hhmm(ko) + (compName.isEmpty() ? "" : " · " + compName) + (tv != null ? "\n📺 " + tv : ""));
+                                "A las " + Alerts.hhmm(ko) + (compName.isEmpty() ? "" : " · " + compName) + (tv != null ? "\n📺 " + tv : ""), id, comp);
                         mem.put("pre", true); changed = true;
                     }
                     if (fav && pre && !mem.optBoolean("lineup")) {
@@ -187,7 +189,7 @@ public class MatchService extends Service {
                             lineupAt.put(id, now);
                             String lu = lineup(comp, id, cfg);
                             if (lu != null) {
-                                Alerts.notify(c, nid + 2, Alerts.CH_PRE, "📋 " + lu.substring(0, lu.indexOf('\n')), lu.substring(lu.indexOf('\n') + 1));
+                                Alerts.notify(c, nid + 2, Alerts.CH_PRE, "📋 " + lu.substring(0, lu.indexOf('\n')), lu.substring(lu.indexOf('\n') + 1), id, comp);
                                 mem.put("lineup", true); changed = true;
                             }
                         }
@@ -201,6 +203,7 @@ public class MatchService extends Service {
                     String tname = type == null ? "" : type.optString("name");
                     boolean half = "STATUS_HALFTIME".equals(tname);
                     lines.add("🔴 " + line(ev) + " · " + (half ? "Descanso" : clock));
+                    if (!firstIsLive || fav) { firstEv = id; firstLg = comp; firstIsLive = true; }
                     JSONArray seen = mem.optJSONArray("seen");
                     if (seen == null) seen = new JSONArray();
                     boolean firstLook = !mem.optBoolean("init");
@@ -222,16 +225,16 @@ public class MatchService extends Service {
                         if (goal) {
                             String extra = d.optBoolean("ownGoal") || txt.contains("own") ? " (p.p.)" : (d.optBoolean("penaltyKick") || txt.contains("penalty")) ? " (pen.)" : "";
                             Alerts.notify(c, nid + 3 + (k % 5), Alerts.CH_LIVE, "⚽ ¡GOL" + (teamName.isEmpty() ? "" : " del " + teamName) + "!",
-                                    (who.isEmpty() ? "" : who + extra + " " + min + "\n") + line(ev));
+                                    (who.isEmpty() ? "" : who + extra + " " + min + "\n") + line(ev), id, comp);
                         } else if (red && fav) {
                             Alerts.notify(c, nid + 8, Alerts.CH_LIVE, "🟥 Roja" + (teamName.isEmpty() ? "" : " (" + teamName + ")"),
-                                    (who.isEmpty() ? "" : who + " " + min + "\n") + line(ev));
+                                    (who.isEmpty() ? "" : who + " " + min + "\n") + line(ev), id, comp);
                         }
                     }
                     mem.put("seen", seen);
                     if (!mem.optBoolean("init")) { mem.put("init", true); changed = true; }
                     if (half && !mem.optBoolean("ht")) {
-                        if (fav && live && !firstLook) Alerts.notify(c, nid + 9, Alerts.CH_LIVE, "⏸️ Descanso", line(ev));
+                        if (fav && live && !firstLook) Alerts.notify(c, nid + 9, Alerts.CH_LIVE, "⏸️ Descanso", line(ev), id, comp);
                         mem.put("ht", true); changed = true;
                     }
                 } else if ("post".equals(st)) {
@@ -244,7 +247,7 @@ public class MatchService extends Service {
                             if (pos != null) body += "\n" + pos;
                         }
                         if ((fav && (live || post)) || (!fav && (live || post))) {
-                            Alerts.notify(c, nid + 9, Alerts.CH_LIVE, "🏁 Final" + (compName.isEmpty() ? "" : " · " + compName), body);
+                            Alerts.notify(c, nid + 9, Alerts.CH_LIVE, "🏁 Final" + (compName.isEmpty() ? "" : " · " + compName), body, id, comp);
                         }
                         mem.put("ft", true); changed = true;
                     }
@@ -254,6 +257,7 @@ public class MatchService extends Service {
         }
 
         if (!keep) return -1;
+        stickyEv = firstEv; stickyLg = firstLg;
         String title = anyLive ? "🔴 En directo" : "Hoy juegan tus equipos";
         if (stickyOn && !lines.isEmpty()) foreground(sticky(title, lines.get(0), lines));
         else foreground(sticky("Fútbol Live", "Avisos de partido activos", null));
@@ -262,8 +266,10 @@ public class MatchService extends Service {
         return Math.max(30000, Math.min(120000, untilKo));
     }
 
+    private String stickyEv, stickyLg;
+
     private Notification sticky(String title, String text, List<String> lines) {
-        Notification.Builder b = Alerts.builder(this, Alerts.CH_STICKY)
+        Notification.Builder b = Alerts.builder(this, Alerts.CH_STICKY, stickyEv, stickyLg)
                 .setContentTitle(title).setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
                 .setShowWhen(false);
         if (lines != null && lines.size() > 1) {

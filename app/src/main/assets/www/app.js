@@ -796,13 +796,14 @@ async function openMatch(evId, lg) {
   const bx = d.boxscore && d.boxscore.teams;
   if (bx && bx.length === 2 && bx[0].statistics && bx[0].statistics.length) {
     const hb = bx.find(t => String(t.team.id) === homeId) || bx[0]; const ab = bx.find(t => t !== hb);
+    const [colH, colA] = teamColors(Object.assign({}, home.team, hb.team), Object.assign({}, away.team, ab.team));
     const WANT = [['possessionPct', 'Posesión %'], ['totalShots', 'Tiros'], ['shotsOnTarget', 'Tiros a puerta'], ['wonCorners', 'Córners'], ['foulsCommitted', 'Faltas'], ['offsides', 'Fueras de juego'], ['yellowCards', 'Amarillas'], ['redCards', 'Rojas'], ['saves', 'Paradas']];
     const rows = WANT.map(([n, l]) => {
       const a = (hb.statistics.find(s => s.name === n) || {}).displayValue, b = (ab.statistics.find(s => s.name === n) || {}).displayValue;
       if (a == null || b == null) return '';
       const x = parseFloat(a) || 0, y = parseFloat(b) || 0, tot = x + y || 1;
       return `<div class="stat-row"><div class="lbl"><b>${esc(a)}</b><span>${l}</span><b>${esc(b)}</b></div>
-        <div class="bars"><div class="h" style="flex:${x / tot || .001}"></div><div class="a" style="flex:${y / tot || .001}"></div></div></div>`;
+        <div class="bars"><div class="h" style="flex:${x / tot || .001};background:${colH}"></div><div class="a" style="flex:${y / tot || .001};background:${colA}"></div></div></div>`;
     }).join('');
     if (rows) h += `<div class="card"><div class="card-h">Estadísticas</div>${rows}</div>`;
   }
@@ -896,6 +897,28 @@ function pickFav(id, mode) {
   window.scrollTo(0, 0); render(true);
 }
 window.openFavPicker = openFavPicker; window.pickFav = pickFav;
+
+/* colores de cada equipo para las barras: el principal si se ve bien sobre fondo oscuro
+   y si no se parece al del rival; si no, el alternativo */
+function hexRgb(h) { h = String(h || '').replace('#', ''); if (!/^[0-9a-f]{6}$/i.test(h)) return null; return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function lum(c) { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); }
+function teamColors(ht, at) {
+  const BG = 0.011, visible = c => (lum(c) + 0.05) / (BG + 0.05) >= 2.2;
+  const far = (x, y) => Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) > 110;
+  const lighten = c => { let x = c.slice(); for (let i = 0; i < 12 && !visible(x); i++) x = x.map(v => Math.round(v + (255 - v) * 0.15)); return x; };
+  const cands = t => {
+    const raw = [t && t.color, t && t.alternateColor].map(hexRgb).filter(Boolean);
+    const ok = raw.filter(visible);
+    const grey = c => Math.max(...c) - Math.min(...c) < 25;   // negro o gris oscuro: no se aclara, se usa el otro color
+    return ok.concat(raw.filter(c => !visible(c) && !grey(c)).map(lighten));
+  };
+  const H = cands(ht), A = cands(at);
+  const h = H[0] || [61, 123, 255];
+  const a = A.find(c => far(c, h)) || [[254, 190, 16], [61, 123, 255], [230, 230, 230]].find(c => far(c, h));
+  const css = c => `rgb(${c.join(',')})`;
+  return [css(h), css(a)];
+}
+window.openFromNotif = (id, lg) => { openMatch(id, lg); };
 
 function closeSheet() { $('#sheet').classList.add('hidden'); clearTimeout(state.sheetTimer); }
 

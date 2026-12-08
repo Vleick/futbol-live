@@ -26,6 +26,8 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
 
     private WebView webView;
+    private boolean pageReady = false;
+    private String pendingEv, pendingLg;
     private final ExecutorService pool = Executors.newFixedThreadPool(6);
 
     @Override
@@ -49,6 +51,12 @@ public class MainActivity extends Activity {
         webView.addJavascriptInterface(new HttpBridge(), "NativeHttp");
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                openPendingMatch();
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
                 if ("file".equals(u.getScheme())) return false;
@@ -59,6 +67,7 @@ public class MainActivity extends Activity {
         setContentView(webView);
         Alerts.channels(this);
         new Thread(() -> { try { AlertReceiver.check(getApplicationContext()); } catch (Exception ignored) { } }).start();
+        readMatchIntent(getIntent());
         webView.loadUrl("file:///android_asset/www/index.html");
     }
 
@@ -127,6 +136,28 @@ public class MainActivity extends Activity {
                 webView.post(() -> webView.evaluateJavascript(js, null));
             });
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        readMatchIntent(intent);
+        openPendingMatch();
+    }
+
+    private void readMatchIntent(Intent i) {
+        if (i == null) return;
+        String ev = i.getStringExtra("ev"), lg = i.getStringExtra("lg");
+        if (ev != null && lg != null) { pendingEv = ev; pendingLg = lg; }
+        i.removeExtra("ev"); i.removeExtra("lg");
+    }
+
+    private void openPendingMatch() {
+        if (!pageReady || pendingEv == null) return;
+        String js = "window.openFromNotif && window.openFromNotif(" + JSONObject.quote(pendingEv) + "," + JSONObject.quote(pendingLg) + ")";
+        pendingEv = null; pendingLg = null;
+        webView.evaluateJavascript(js, null);
     }
 
     @Override

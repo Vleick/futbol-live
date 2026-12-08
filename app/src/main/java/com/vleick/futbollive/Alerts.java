@@ -179,21 +179,27 @@ public final class Alerts {
         nm.createNotificationChannel(sticky);
     }
 
-    static PendingIntent openApp(Context c) {
+    /** Abre la app; si hay partido, directamente en su ficha. */
+    static PendingIntent openApp(Context c, String ev, String lg) {
         Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        int code = 0;
+        if (ev != null && lg != null && !ev.isEmpty()) {
+            i.putExtra("ev", ev).putExtra("lg", lg).setData(android.net.Uri.parse("futbollive://partido/" + lg + "/" + ev));
+            code = ev.hashCode();
+        }
+        return PendingIntent.getActivity(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    static Notification.Builder builder(Context c, String channel) {
+    static Notification.Builder builder(Context c, String channel, String ev, String lg) {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, channel) : new Notification.Builder(c);
-        b.setSmallIcon(R.drawable.ic_stat_ball).setContentIntent(openApp(c)).setColor(0xFF3D7BFF);
+        b.setSmallIcon(R.drawable.ic_stat_ball).setContentIntent(openApp(c, ev, lg)).setColor(0xFF3D7BFF);
         return b;
     }
 
-    static void notify(Context c, int id, String channel, String title, String text) {
+    static void notify(Context c, int id, String channel, String title, String text, String ev, String lg) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        Notification.Builder b = builder(c, channel).setContentTitle(title).setContentText(text)
+        Notification.Builder b = builder(c, channel, ev, lg).setContentTitle(title).setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true);
         if (Build.VERSION.SDK_INT < 26) b.setPriority(CH_LIVE.equals(channel) ? Notification.PRIORITY_HIGH : Notification.PRIORITY_DEFAULT)
                 .setDefaults(CH_STICKY.equals(channel) ? 0 : Notification.DEFAULT_ALL);
