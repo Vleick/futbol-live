@@ -54,7 +54,7 @@ async function loadLogos() {
 }
 
 const state = {
-  tab: localStorage.getItem('tab') || 'madrid',
+  tab: 'madrid',   // al abrir la app de cero, siempre en Mi equipo
   comp: localStorage.getItem('comp') || 'esp.1',
   mode: 'res',          // res | tab
   weekOffset: 0,
