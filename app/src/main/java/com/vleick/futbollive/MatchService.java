@@ -303,8 +303,8 @@ public class MatchService extends Service {
     }
 
     /**
-     * Alineaciones de los equipos seguidos en este partido: "título\ntexto", o null si aún no están
-     * todas publicadas.
+     * Alineaciones de los dos equipos de un partido en el que juega alguno de los que sigues:
+     * "título\ntexto", o null si aún no están publicadas las dos.
      */
     private String lineup(String comp, String eventId, JSONObject cfg) {
         try {
@@ -312,13 +312,12 @@ public class MatchService extends Service {
             JSONArray ro = s.optJSONArray("rosters");
             if (ro == null) return null;
             List<String> names = new ArrayList<>(), blocks = new ArrayList<>();
-            String formation = "";
+            boolean followed = false;
             for (int i = 0; i < ro.length(); i++) {
                 JSONObject r = ro.optJSONObject(i);
                 JSONObject team = r == null ? null : r.optJSONObject("team");
                 if (team == null) continue;
-                JSONObject t = Alerts.teamById(cfg, team.optString("id"));
-                if (t == null) continue;
+                if (Alerts.teamById(cfg, team.optString("id")) != null) followed = true;
                 JSONArray pl = r.optJSONArray("roster");
                 if (pl == null) return null;
                 List<String> xi = new ArrayList<>();
@@ -332,16 +331,12 @@ public class MatchService extends Service {
                 }
                 if (xi.size() < 11) return null;   // todavía no publicada
                 String f = r.optString("formation", "");
-                String name = t.optString("name");
-                names.add(name);
-                formation = f;
-                blocks.add((f.isEmpty() ? name : name + " (" + f + ")") + ":\n" + android.text.TextUtils.join(", ", xi));
+                String name = team.optString("shortDisplayName", team.optString("displayName"));
+                int at0 = "home".equals(r.optString("homeAway")) ? 0 : names.size();   // local primero
+                names.add(at0, name);
+                blocks.add(at0, (f.isEmpty() ? name : name + " (" + f + ")") + ":\n" + android.text.TextUtils.join(", ", xi));
             }
-            if (names.isEmpty()) return null;
-            if (names.size() == 1) {
-                String body = blocks.get(0).substring(blocks.get(0).indexOf(":\n") + 2);
-                return "Alineación del " + names.get(0) + (formation.isEmpty() ? "" : " (" + formation + ")") + "\n" + body;
-            }
+            if (!followed || names.size() < 2) return null;   // se espera a tener las dos
             return "Alineaciones: " + android.text.TextUtils.join(" – ", names) + "\n" + android.text.TextUtils.join("\n\n", blocks);
         } catch (Exception ignored) { }
         return null;

@@ -845,7 +845,7 @@ function openAlerts() {
   body.innerHTML = `<div class="d-head"><div style="font-size:17px;font-weight:700">🔔 Avisos</div><div class="comp">De ${esc(FAV.name)} y los equipos que elijas</div></div>
     ${allowed ? '' : `<div class="card empty" style="padding:16px">Las notificaciones están desactivadas para la app.<br><button onclick="NativeHttp.requestNotifPermission();setTimeout(openAlerts,1500)">Permitir notificaciones</button></div>`}
     <div class="card">
-      ${sw('pre', 'Previa y alineaciones', '1 hora antes: rival, hora y canal · alineaciones de todos tus equipos al salir')}
+      ${sw('pre', 'Previa y alineaciones', '1 hora antes: rival, hora y canal · alineaciones de los dos equipos al salir')}
       ${sw('live', 'Goles y rojas', 'Goles de ambos equipos, rojas, descanso y final')}
       ${sw('sticky', 'Marcador fijo', 'Notificación que se actualiza durante el partido')}
       ${sw('post', 'Post-partido', 'Resultado final y cómo queda en la clasificación')}
