@@ -183,7 +183,7 @@ public class MatchService extends Service {
                                 "A las " + Alerts.hhmm(ko) + (compName.isEmpty() ? "" : " · " + compName) + (tv != null ? "\n📺 " + tv : ""), id, comp);
                         mem.put("pre", true); changed = true;
                     }
-                    if (fav && pre && !mem.optBoolean("lineup")) {
+                    if (pre && !mem.optBoolean("lineup")) {
                         Long last = lineupAt.get(id);
                         if (last == null || now - last > 3 * 60000L) {
                             lineupAt.put(id, now);
@@ -302,18 +302,23 @@ public class MatchService extends Service {
         return false;
     }
 
-    /** "Alineación del X (4-3-3)\nNombre, Nombre, ..." o null si aún no está. */
+    /**
+     * Alineaciones de los equipos seguidos en este partido: "título\ntexto", o null si aún no están
+     * todas publicadas.
+     */
     private String lineup(String comp, String eventId, JSONObject cfg) {
         try {
             JSONObject s = Alerts.getJson(Alerts.BASE + comp + "/summary?event=" + eventId);
             JSONArray ro = s.optJSONArray("rosters");
             if (ro == null) return null;
+            List<String> names = new ArrayList<>(), blocks = new ArrayList<>();
+            String formation = "";
             for (int i = 0; i < ro.length(); i++) {
                 JSONObject r = ro.optJSONObject(i);
-                JSONObject team = r.optJSONObject("team");
+                JSONObject team = r == null ? null : r.optJSONObject("team");
                 if (team == null) continue;
                 JSONObject t = Alerts.teamById(cfg, team.optString("id"));
-                if (t == null || !t.optBoolean("fav")) continue;
+                if (t == null) continue;
                 JSONArray pl = r.optJSONArray("roster");
                 if (pl == null) return null;
                 List<String> xi = new ArrayList<>();
@@ -325,10 +330,19 @@ public class MatchService extends Service {
                     String n = at.optString("shortName");
                     xi.add(n.isEmpty() ? at.optString("displayName") : n);
                 }
-                if (xi.size() < 11) return null;
+                if (xi.size() < 11) return null;   // todavía no publicada
                 String f = r.optString("formation", "");
-                return "Alineación del " + t.optString("name") + (f.isEmpty() ? "" : " (" + f + ")") + "\n" + android.text.TextUtils.join(", ", xi);
+                String name = t.optString("name");
+                names.add(name);
+                formation = f;
+                blocks.add((f.isEmpty() ? name : name + " (" + f + ")") + ":\n" + android.text.TextUtils.join(", ", xi));
             }
+            if (names.isEmpty()) return null;
+            if (names.size() == 1) {
+                String body = blocks.get(0).substring(blocks.get(0).indexOf(":\n") + 2);
+                return "Alineación del " + names.get(0) + (formation.isEmpty() ? "" : " (" + formation + ")") + "\n" + body;
+            }
+            return "Alineaciones: " + android.text.TextUtils.join(" – ", names) + "\n" + android.text.TextUtils.join("\n\n", blocks);
         } catch (Exception ignored) { }
         return null;
     }

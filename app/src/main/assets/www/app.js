@@ -845,7 +845,7 @@ function openAlerts() {
   body.innerHTML = `<div class="d-head"><div style="font-size:17px;font-weight:700">🔔 Avisos</div><div class="comp">De ${esc(FAV.name)} y los equipos que elijas</div></div>
     ${allowed ? '' : `<div class="card empty" style="padding:16px">Las notificaciones están desactivadas para la app.<br><button onclick="NativeHttp.requestNotifPermission();setTimeout(openAlerts,1500)">Permitir notificaciones</button></div>`}
     <div class="card">
-      ${sw('pre', 'Previa y alineación', '1 hora antes: rival, hora y canal · alineación al salir')}
+      ${sw('pre', 'Previa y alineaciones', '1 hora antes: rival, hora y canal · alineaciones de todos tus equipos al salir')}
       ${sw('live', 'Goles y rojas', 'Goles de ambos equipos, rojas, descanso y final')}
       ${sw('sticky', 'Marcador fijo', 'Notificación que se actualiza durante el partido')}
       ${sw('post', 'Post-partido', 'Resultado final y cómo queda en la clasificación')}
@@ -853,7 +853,7 @@ function openAlerts() {
     <div class="section-t">Otros equipos que sigues</div>
     <div class="card">
       ${AL.rivals.map((r, i) => `<div class="tv-row"><span class="rv">${teamImg({ id: r.id, displayName: r.name, logo: r.logo })}${esc(r.name)}</span><button class="rv-x" onclick="removeRival(${i})">✕</button></div>`).join('')
-      || '<div class="tv-row"><small>Ninguno. De estos equipos te llegan sus goles y el resultado final.</small></div>'}
+      || '<div class="tv-row"><small>Ninguno. De estos equipos te llegan su alineación, sus goles y el resultado final.</small></div>'}
       <div class="tv-row"><button class="rv-add" onclick="openFavPicker(null,'rival')">＋ Añadir equipo</button></div>
     </div>
     <div class="comp" style="text-align:center;color:var(--muted);font-size:11px;padding:6px 10px 0">Los avisos consultan el marcador solo mientras juegan tus equipos.</div>`;
