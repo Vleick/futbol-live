@@ -76,6 +76,7 @@ window.__httpCb = function (id, status, body) {
   } else p.reject(new Error('HTTP ' + status));
 };
 const cache = {};
+let inFlight = 0; const waitQ = [];
 function getJSON(url, maxAge = 20000) {
   const c = cache[url];
   if (c && Date.now() - c.t < maxAge) return Promise.resolve(c.d);
@@ -84,10 +85,15 @@ function getJSON(url, maxAge = 20000) {
   const real = fresh ? url + (url.includes('?') ? '&' : '?') + '_=' + Math.floor(Date.now() / 5000) : url;
   if (window.NativeHttp) {
     pr = new Promise((resolve, reject) => {
-      const id = ++reqSeq;
-      pending[id] = { resolve, reject };
-      window.NativeHttp.get(real, id);
-      setTimeout(() => { if (pending[id]) { delete pending[id]; reject(new Error('timeout')); } }, 20000);
+      const go = () => {
+        const id = ++reqSeq;
+        inFlight++;
+        const done = () => { inFlight--; const nx = waitQ.shift(); if (nx) nx(); };
+        pending[id] = { resolve: v => { done(); resolve(v); }, reject: e => { done(); reject(e); } };
+        window.NativeHttp.get(real, id);
+        setTimeout(() => { const p = pending[id]; if (p) { delete pending[id]; p.reject(new Error('timeout')); } }, 20000);
+      };
+      if (inFlight < 6) go(); else waitQ.push(go);
     });
   } else {
     pr = fetch(real).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
@@ -309,8 +315,9 @@ async function renderMadrid(id, silent) {
     const kids = d && (d.children || []).filter(k => k.standings && k.standings.entries && k.standings.entries.length);
     return kids && kids.length === 1 ? kids[0].standings.entries : [];
   };
-  const leagueEntries = tableOf(st);
-  let entries = hc === FAV.league ? leagueEntries : (/^uefa\./.test(hc) ? tableOf(await safe(getJSON(`${BASE_ST}${hc}/standings`, 60000))) : []);
+  const quick = (comp, en) => Promise.race([liveTable(comp, en).then(r => r.entries).catch(() => en), new Promise(r => setTimeout(() => r(en), 5000))]);
+  const leagueEntries = await quick(FAV.league, tableOf(st));
+  let entries = hc === FAV.league ? leagueEntries : (/^uefa\./.test(hc) ? await quick(hc, tableOf(await safe(getJSON(`${BASE_ST}${hc}/standings`, 60000)))) : []);
   if (id !== state.renderId) return;
   let entry = entries.find(e => String(e.team.id) === String(FAV.id)) || null;
   if (!entry) entries = [];
@@ -512,10 +519,73 @@ async function calendarOf(comp) {
   const sb = await getJSON(`${BASE}${comp}/scoreboard`, 60000);
   saveLogo(comp, sb);
   const raw = (sb.leagues && sb.leagues[0] && sb.leagues[0].calendar) || [];
-  let cal = raw.map(x => typeof x === 'string' ? x : (x && (x.startDate || x.value)) || '').filter(Boolean).map(isoYmd);
-  cal = [...new Set(cal)].sort();
-  (RD[comp] = RD[comp] || {}).cal = cal;
+  RD[comp] = RD[comp] || {};
+  let cal;
+  const lists = raw.filter(x => x && typeof x === 'object' && Array.isArray(x.entries));
+  if (lists.length) {
+    // competiciones europeas: el calendario son fases; se usa la fase de liga y solo martes-jueves
+    const entries = lists.flatMap(x => x.entries);
+    const ph = entries.find(e => /league phase|fase/i.test(e.label || '')) || entries[0];
+    const a = new Date(ph.startDate), b = new Date(ph.endDate);
+    RD[comp].phase = [+a, +b];
+    cal = [];
+    for (let d = new Date(a.getFullYear(), a.getMonth(), a.getDate()); d <= b; d = addDays(d, 1))
+      if ([2, 3, 4].includes(d.getDay())) cal.push(ymd(d));
+  } else {
+    cal = raw.map(x => typeof x === 'string' ? x : (x && (x.startDate || x.value)) || '').filter(Boolean).map(isoYmd);
+    cal = [...new Set(cal)].sort();
+  }
+  RD[comp].cal = cal;
   return cal;
+}
+
+// --- clasificación al día: ESPN tarda en sumar los partidos recién terminados ---
+async function liveTable(comp, entries) {
+  if (!entries || !entries.length) return { entries, live: false, changed: false };
+  let cal;
+  try { cal = await calendarOf(comp); } catch (e) { return { entries, live: false, changed: false }; }
+  const today = ymd(new Date());
+  const days = cal.filter(d => d <= today);
+  if (!days.length) return { entries, live: false, changed: false };
+  let ms;
+  try { ms = await matchesForDays(comp, days); } catch (e) { return { entries, live: false, changed: false }; }
+  const ids = new Set(entries.map(e => String(e.team.id)));
+  const ph = RD[comp] && RD[comp].phase;
+  ms = ms.filter(m => ids.has(String(m.home.team.id)) && ids.has(String(m.away.team.id)) && (!ph || (+m.date >= ph[0] && +m.date <= ph[1])));
+  const done = {}, liveBy = {};
+  ms.sort((a, b) => a.date - b.date).forEach(m => {
+    const fin = m.state === 'post' && m.completed, lv = m.state === 'in';
+    [m.home.team.id, m.away.team.id].forEach(t => {
+      if (fin) (done[t] = done[t] || []).push(m);
+      if (lv) liveBy[t] = m;
+    });
+  });
+  let changed = false, live = false;
+  const out = entries.map(e => {
+    const id = String(e.team.id); const S0 = statMap(e);
+    const S = Object.assign({}, S0);
+    const num = k => +String(S[k]).replace('+', '') || 0;
+    const add = (m, prov) => {
+      const home = String(m.home.team.id) === id;
+      const gf = +(home ? m.home.score : m.away.score) || 0, ga = +(home ? m.away.score : m.home.score) || 0;
+      S.gamesPlayed = num('gamesPlayed') + 1; S.pointsFor = num('pointsFor') + gf; S.pointsAgainst = num('pointsAgainst') + ga;
+      if (gf > ga) S.wins = num('wins') + 1; else if (gf < ga) S.losses = num('losses') + 1; else S.ties = num('ties') + 1;
+      S.points = num('points') + (gf > ga ? 3 : gf === ga ? 1 : 0);
+      const dg = S.pointsFor - S.pointsAgainst; S.pointDifferential = dg > 0 ? '+' + dg : String(dg);
+      if (prov) S.live = m;
+    };
+    const list = done[id] || [];
+    const miss = list.length - num('gamesPlayed');
+    if (miss > 0 && miss <= 2) { list.slice(-miss).forEach(m => add(m, false)); changed = true; }
+    if (liveBy[id]) { add(liveBy[id], true); changed = true; live = true; }
+    return Object.assign({}, e, { _S: S, _rank0: S0.rank || 99 });
+  });
+  if (changed) {
+    out.sort((a, b) => (+b._S.points - +a._S.points) || (+String(b._S.pointDifferential).replace('+', '') - +String(a._S.pointDifferential).replace('+', ''))
+      || (+b._S.pointsFor - +a._S.pointsFor) || (a._rank0 - b._rank0));
+    out.forEach((e, i) => { e._S.rank = i + 1; });
+  }
+  return { entries: changed ? out : entries, live, changed };
 }
 
 // --- emparejar nombres ESPN <-> openfootball ---
@@ -657,13 +727,16 @@ async function renderLigas(id, silent) {
     const kids = (d.children || []).filter(k => k.standings && k.standings.entries && k.standings.entries.length);
     let h = '';
     if (!kids.length) h = `<div class="card empty">Clasificación no disponible todavía.</div>`;
+    const fixed = kids.length === 1 ? await Promise.race([liveTable(comp.id, kids[0].standings.entries).catch(() => null), new Promise(r => setTimeout(() => r(null), 8000))]) : null;
+    if (id !== state.renderId) return;
     kids.forEach(k => {
-      const entries = k.standings.entries.slice().sort((a, b) => (statMap(a).rank || 99) - (statMap(b).rank || 99));
+      const entries = fixed && fixed.changed ? fixed.entries : k.standings.entries.slice().sort((a, b) => (statMap(a).rank || 99) - (statMap(b).rank || 99));
+      if (fixed && fixed.live) h += `<div class="live-note"><span class="live-dot"></span>Clasificación en directo: incluye los partidos que se están jugando</div>`;
       h += `<div class="card">${kids.length > 1 ? `<div class="card-h">${esc(k.name)}</div>` : `<div class="card-h"><span class="comp-h">${compIcon(comp)} ${esc(comp.name)}</span><small>${esc(d.season && d.season.displayName || '')}</small></div>`}
         <div class="st-wrap">${standingsTable(entries, true, fm)}</div>${legend(entries)}</div>`;
     });
     v.innerHTML = head + h; scrollChip();
-    setUpdated(); schedule(false);
+    setUpdated(); schedule(!!(fixed && fixed.live));
     return;
   }
 
@@ -720,6 +793,7 @@ async function jumpToMatches() {
 function scrollChip() { const a = document.querySelector('.chip.active'); if (a) a.scrollIntoView({ inline: 'center', block: 'nearest' }); }
 
 function statMap(entry) {
+  if (entry._S) return entry._S;
   const S = {};
   (entry.stats || []).forEach(s => {
     const v = s.displayValue != null && s.displayValue !== '' ? s.displayValue : s.value;
@@ -743,7 +817,7 @@ function standingsTable(entries, full, fm) {
   ${entries.map((e, i) => {
     const S = statMap(e); const col = zoneColor(e);
     return `<tr class="${String(e.team.id) === String(FAV.id) ? 'rm' : ''}"><td class="pos">${col ? `<i style="background:${esc(col)}"></i>` : ''}${S.rank || i + 1}</td>
-      <td class="l"><div class="tm">${teamImg(e.team)}<div class="tn"><span>${esc(e.team.shortDisplayName || e.team.displayName)}</span>${formBadges(fm[String(e.team.id)])}</div></div></td>
+      <td class="l"><div class="tm">${teamImg(e.team)}<div class="tn"><span>${S.live ? '<span class="live-dot"></span>' : ''}${esc(e.team.shortDisplayName || e.team.displayName)}</span>${formBadges(fm[String(e.team.id)])}</div></div></td>
       <td>${esc(S.gamesPlayed)}</td><td>${esc(S.wins)}</td><td>${esc(S.ties)}</td><td>${esc(S.losses)}</td>
       ${full ? `<td>${esc(S.pointsFor)}</td><td>${esc(S.pointsAgainst)}</td>` : ''}<td>${esc(S.pointDifferential)}</td><td class="pts">${esc(S.points)}</td></tr>`;
   }).join('')}</tbody></table>`;
