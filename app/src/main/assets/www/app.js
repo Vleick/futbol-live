@@ -315,7 +315,8 @@ async function renderMadrid(id, silent) {
     const kids = d && (d.children || []).filter(k => k.standings && k.standings.entries && k.standings.entries.length);
     return kids && kids.length === 1 ? kids[0].standings.entries : [];
   };
-  const quick = (comp, en) => Promise.race([liveTable(comp, en).then(r => r.entries).catch(() => en), new Promise(r => setTimeout(() => r(en), 5000))]);
+  const formBy = {};
+  const quick = (comp, en) => Promise.race([liveTable(comp, en).then(r => { formBy[comp] = r.form; return r.entries; }).catch(() => en), new Promise(r => setTimeout(() => r(en), 5000))]);
   const leagueEntries = await quick(FAV.league, tableOf(st));
   let entries = hc === FAV.league ? leagueEntries : (/^uefa\./.test(hc) ? await quick(hc, tableOf(await safe(getJSON(`${BASE_ST}${hc}/standings`, 60000)))) : []);
   if (id !== state.renderId) return;
@@ -383,7 +384,7 @@ async function renderMadrid(id, silent) {
   if (tEntry) {
     const i = tEntries.indexOf(tEntry);
     const from = Math.max(0, Math.min(i - 2, tEntries.length - 5));
-    h += `<div class="section-t">${esc(COMP_NAMES[tComp] || '')}</div><div class="card">${standingsTable(tEntries.slice(from, from + 5), false, tComp === FAV.league ? fmRM : {})}
+    h += `<div class="section-t">${esc(COMP_NAMES[tComp] || '')}</div><div class="card">${standingsTable(tEntries.slice(from, from + 5), false, formBy[tComp] || (tComp === FAV.league ? fmRM : {}))}
       <div class="legend"><span style="cursor:pointer;color:var(--accent)" onclick="goComp('${tComp}','tab')">Ver clasificación completa ›</span></div></div>`;
   }
   if (!sched.length && !leagueEntries.length) h = errorBox();
@@ -560,6 +561,14 @@ async function liveTable(comp, entries) {
       if (lv) liveBy[t] = m;
     });
   });
+  const form = {};
+  Object.keys(done).forEach(t => {
+    form[t] = done[t].slice(-5).map(m => {
+      const home = String(m.home.team.id) === String(t);
+      const a = +(home ? m.home.score : m.away.score) || 0, b = +(home ? m.away.score : m.home.score) || 0;
+      return a > b ? 'W' : a < b ? 'L' : 'D';
+    }).join('');
+  });
   let changed = false, live = false;
   const out = entries.map(e => {
     const id = String(e.team.id); const S0 = statMap(e);
@@ -585,7 +594,7 @@ async function liveTable(comp, entries) {
       || (+b._S.pointsFor - +a._S.pointsFor) || (a._rank0 - b._rank0));
     out.forEach((e, i) => { e._S.rank = i + 1; });
   }
-  return { entries: changed ? out : entries, live, changed };
+  return { entries: changed ? out : entries, live, changed, form };
 }
 
 // --- emparejar nombres ESPN <-> openfootball ---
@@ -733,7 +742,7 @@ async function renderLigas(id, silent) {
       const entries = fixed && fixed.changed ? fixed.entries : k.standings.entries.slice().sort((a, b) => (statMap(a).rank || 99) - (statMap(b).rank || 99));
       if (fixed && fixed.live) h += `<div class="live-note"><span class="live-dot"></span>Clasificación en directo: incluye los partidos que se están jugando</div>`;
       h += `<div class="card">${kids.length > 1 ? `<div class="card-h">${esc(k.name)}</div>` : `<div class="card-h"><span class="comp-h">${compIcon(comp)} ${esc(comp.name)}</span><small>${esc(d.season && d.season.displayName || '')}</small></div>`}
-        <div class="st-wrap">${standingsTable(entries, true, fm)}</div>${legend(entries)}</div>`;
+        <div class="st-wrap">${standingsTable(entries, true, fixed && fixed.form ? fixed.form : fm)}</div>${legend(entries)}</div>`;
     });
     v.innerHTML = head + h; scrollChip();
     setUpdated(); schedule(!!(fixed && fixed.live));
