@@ -80,15 +80,17 @@ function getJSON(url, maxAge = 20000) {
   const c = cache[url];
   if (c && Date.now() - c.t < maxAge) return Promise.resolve(c.d);
   let pr;
+  const fresh = maxAge <= 15000 && /espn\.com/.test(url);
+  const real = fresh ? url + (url.includes('?') ? '&' : '?') + '_=' + Math.floor(Date.now() / 5000) : url;
   if (window.NativeHttp) {
     pr = new Promise((resolve, reject) => {
       const id = ++reqSeq;
       pending[id] = { resolve, reject };
-      window.NativeHttp.get(url, id);
+      window.NativeHttp.get(real, id);
       setTimeout(() => { if (pending[id]) { delete pending[id]; reject(new Error('timeout')); } }, 20000);
     });
   } else {
-    pr = fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    pr = fetch(real).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
   }
   return pr.then(d => { cache[url] = { t: Date.now(), d, perm: maxAge > 60000 }; return d; });
 }
@@ -153,6 +155,11 @@ const STATUS_ES = {
   'FT': 'Final', 'HT': 'Descanso', 'AET': 'Prórroga', 'FT-Pens': 'Penaltis', 'Postponed': 'Aplazado',
   'Canceled': 'Cancelado', 'Abandoned': 'Suspendido', 'Delayed': 'Retrasado', 'Suspended': 'Suspendido',
 };
+function maxGoals(score, details, team) {
+  if (score === '' || score == null || !details || !team) return score;
+  const g = details.filter(x => x.scoringPlay && !x.ownGoal && x.team && String(x.team.id) === String(team.id)).length;
+  return g > +score ? String(g) : score;
+}
 function normalize(ev, leagueId) {
   const comp = (ev.competitions && ev.competitions[0]) || {};
   const cs = comp.competitors || [];
@@ -171,8 +178,8 @@ function normalize(ev, leagueId) {
     id: ev.id, league: leagueSlug, date, state: type.state || 'pre', label,
     completed: !!type.completed, venue: comp.venue && comp.venue.fullName,
     note: (comp.notes && comp.notes[0] && comp.notes[0].headline) || '',
-    home: { team: home.team || {}, score: scoreOf(home), winner: home.winner, pen: home.shootoutScore },
-    away: { team: away.team || {}, score: scoreOf(away), winner: away.winner, pen: away.shootoutScore },
+    home: { team: home.team || {}, score: maxGoals(scoreOf(home), comp.details, home.team), winner: home.winner, pen: home.shootoutScore },
+    away: { team: away.team || {}, score: maxGoals(scoreOf(away), comp.details, away.team), winner: away.winner, pen: away.shootoutScore },
     compName: (ev.season && ev.season.slug) || '',
   };
 }
@@ -239,7 +246,7 @@ function setUpdated() { $('#updated').textContent = (APP_VER ? 'v' + APP_VER + '
 function schedule(hasLive) {
   clearTimeout(state.timer);
   state.timer = setTimeout(() => { if (!document.hidden && $('#sheet').classList.contains('hidden')) render(true, true); else schedule(hasLive); },
-    hasLive ? 30000 : 120000);
+    hasLive ? 15000 : 120000);
 }
 
 /* ---------- pestaña Mi equipo ---------- */
@@ -757,7 +764,7 @@ async function openMatch(evId, lg) {
   sheet.classList.remove('hidden');
   body.innerHTML = '<div class="loading">Cargando partido…</div>';
   let d;
-  try { d = await getJSON(`${BASE}${lg}/summary?event=${evId}`, 15000); }
+  try { d = await getJSON(`${BASE}${lg}/summary?event=${evId}`, 6000); }
   catch (e) { body.innerHTML = errorBox(); return; }
   const comp = d.header && d.header.competitions && d.header.competitions[0] || {};
   const cs = comp.competitors || [];
@@ -768,10 +775,17 @@ async function openMatch(evId, lg) {
   const liveNow = type.state === 'in';
   const stLabel = liveNow ? (type.name === 'STATUS_HALFTIME' ? 'Descanso' : st.displayClock) : type.state === 'post' ? (STATUS_ES[type.shortDetail] || 'Final') : `${shortDate(date)} · ${hhmm(date)}`;
   const homeId = String(home.team && home.team.id);
+  const goalsBy = {};
+  (d.keyEvents || []).forEach(k => {
+    const t = (k.type && (k.type.type || k.type.text) || '').toLowerCase();
+    if (!(k.scoringPlay || /goal/.test(t)) || /own/.test(t) || !k.team) return;
+    goalsBy[String(k.team.id)] = (goalsBy[String(k.team.id)] || 0) + 1;
+  });
+  const sc = (c) => { const v = +scoreOf(c) || 0, g = goalsBy[String(c.team && c.team.id)] || 0; return type.state === 'pre' ? '' : String(Math.max(v, g)); };
   let h = `<div class="d-head"><div class="comp">${esc(COMP_NAMES[lg] || '')}${d.gameInfo && d.gameInfo.venue ? ' · ' + esc(d.gameInfo.venue.fullName) : ''}</div>
     <div class="d-score">
       <div class="t">${teamImg(home.team)}${esc(teamName(home.team))}</div>
-      <div class="s">${type.state === 'pre' ? 'vs' : `${esc(scoreOf(home))} - ${esc(scoreOf(away))}`}<small class="${liveNow ? 'lv' : ''}">${liveNow ? '<span class="live-dot"></span>' : ''}${esc(stLabel)}</small></div>
+      <div class="s">${type.state === 'pre' ? 'vs' : `${esc(sc(home))} - ${esc(sc(away))}`}<small class="${liveNow ? 'lv' : ''}">${liveNow ? '<span class="live-dot"></span>' : ''}${esc(stLabel)}</small></div>
       <div class="t">${teamImg(away.team)}${esc(teamName(away.team))}</div>
     </div></div>`;
 
@@ -824,7 +838,7 @@ async function openMatch(evId, lg) {
   if (tvc) h = h.replace('</div></div>', '</div></div>' + `<div class="card"><div class="card-h">📺 Dónde verlo en España</div>${tvc.map(c => `<div class="tv-row"><span class="tv-${esc(c.p)}">${esc(chName(c.n))}</span><small>${esc(chDial(c.n))}</small></div>`).join('')}</div>`);
   if (!kev.length && !bx && type.state === 'pre') h += `<div class="card empty">El partido aún no ha empezado.</div>`;
   body.innerHTML = h;
-  if (liveNow) { clearTimeout(state.sheetTimer); state.sheetTimer = setTimeout(() => { if (!sheet.classList.contains('hidden')) { delete cache[`${BASE}${lg}/summary?event=${evId}`]; openMatch(evId, lg); } }, 30000); }
+  if (liveNow) { clearTimeout(state.sheetTimer); state.sheetTimer = setTimeout(() => { if (!sheet.classList.contains('hidden')) { delete cache[`${BASE}${lg}/summary?event=${evId}`]; openMatch(evId, lg); } }, 12000); }
 }
 /* ---------- avisos (solo app Android) ---------- */
 const ALERTS_OK = !!(window.NativeHttp && window.NativeHttp.alertsSupported);

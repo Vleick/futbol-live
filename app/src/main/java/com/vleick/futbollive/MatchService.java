@@ -148,7 +148,7 @@ public class MatchService extends Service {
 
         for (String comp : Alerts.comps(cfg)) {
             JSONObject sb;
-            try { sb = Alerts.getJson(Alerts.BASE + comp + "/scoreboard?dates=" + day); } catch (Exception e) { keep = true; continue; }
+            try { sb = Alerts.getJson(Alerts.BASE + comp + "/scoreboard?dates=" + day + "&_=" + (now / 10000)); } catch (Exception e) { keep = true; continue; }
             String compName = "";
             JSONArray lg = sb.optJSONArray("leagues");
             if (lg != null && lg.length() > 0) compName = lg.optJSONObject(0).optString("name");
@@ -261,7 +261,7 @@ public class MatchService extends Service {
         String title = anyLive ? "🔴 En directo" : "Hoy juegan tus equipos";
         if (stickyOn && !lines.isEmpty()) foreground(sticky(title, lines.get(0), lines));
         else foreground(sticky("Fútbol Live", "Avisos de partido activos", null));
-        if (anyLive) return 40000;
+        if (anyLive) return 20000;
         long untilKo = nextKo - System.currentTimeMillis();
         return Math.max(30000, Math.min(120000, untilKo));
     }
