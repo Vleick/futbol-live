@@ -76,6 +76,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean alertsSupported() { return true; }
 
+        /** Hora (ms) del próximo arranque programado del directo, o 0. */
+        @JavascriptInterface
+        public double nextAlertAt() {
+            long t = Alerts.prefs(MainActivity.this).getLong("startAt", 0);
+            return t > System.currentTimeMillis() - 3 * 3600000L ? t : 0;
+        }
+
         @JavascriptInterface
         public void setAlertConfig(String json) {
             Alerts.prefs(MainActivity.this).edit().putString("config", json).apply();

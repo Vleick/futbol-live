@@ -154,14 +154,11 @@ public final class Alerts {
         else am.set(AlarmManager.RTC_WAKEUP, at, pi);
     }
 
+    /** Alarma exacta para arrancar el directo (sustituye a la anterior). */
     static void scheduleStart(Context c, long at) {
-        long now = System.currentTimeMillis();
-        SharedPreferences p = prefs(c);
-        long prev = p.getLong("startAt", 0);
-        // si ya hay un arranque programado antes, se respeta
-        if (prev > now && prev <= at) return;
-        p.edit().putLong("startAt", Math.max(at, now + 3000)).apply();
-        exact(c, Math.max(at, now + 3000), alarmIntent(c, ACTION_START, 2));
+        long when = Math.max(at, System.currentTimeMillis() + 3000);
+        prefs(c).edit().putLong("startAt", when).apply();
+        exact(c, when, alarmIntent(c, ACTION_START, 2));
     }
 
     // ---------- notificaciones ----------

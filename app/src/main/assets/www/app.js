@@ -856,7 +856,9 @@ function openAlerts() {
   sheet.classList.remove('hidden');
   const allowed = (() => { try { return window.NativeHttp.notifAllowed(); } catch (e) { return true; } })();
   const sw = (k, t, d) => `<label class="sw-row"><div><b>${t}</b><small>${d}</small></div><input type="checkbox" ${AL[k] ? 'checked' : ''} onchange="setAlert('${k}', this.checked)"><span class="sw"></span></label>`;
-  body.innerHTML = `<div class="d-head"><div style="font-size:17px;font-weight:700">🔔 Avisos</div><div class="comp">De ${esc(FAV.name)} y los equipos que elijas</div></div>
+  const nextAt = (() => { try { return +window.NativeHttp.nextAlertAt() || 0; } catch (e) { return 0; } })();
+  const nextTxt = nextAt ? (nextAt <= Date.now() + 60000 ? 'Siguiendo un partido ahora' : `Próximo seguimiento: ${shortDate(new Date(nextAt))}, ${hhmm(new Date(nextAt))}`) : 'Sin partidos programados en los próximos días';
+  body.innerHTML = `<div class="d-head"><div style="font-size:17px;font-weight:700">🔔 Avisos</div><div class="comp">De ${esc(FAV.name)} y los equipos que elijas</div><div class="comp" style="margin-top:6px;color:var(--accent)">⏰ ${esc(nextTxt)}</div></div>
     ${allowed ? '' : `<div class="card empty" style="padding:16px">Las notificaciones están desactivadas para la app.<br><button onclick="NativeHttp.requestNotifPermission();setTimeout(openAlerts,1500)">Permitir notificaciones</button></div>`}
     <div class="card">
       ${sw('pre', 'Previa y alineaciones', '1 hora antes: rival, hora y canal · alineaciones de los dos equipos al salir')}
