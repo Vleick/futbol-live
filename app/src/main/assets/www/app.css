@@ -219,3 +219,4 @@ img.lg{width:18px;height:18px;object-fit:contain;display:inline-block;vertical-a
 .rv img{width:26px;height:26px;object-fit:contain}
 .rv-x{width:32px;height:32px;border-radius:10px;background:var(--card2);color:var(--muted)}
 .rv-add{width:100%;padding:8px;border-radius:10px;background:var(--card2);color:var(--accent);font-weight:600}
+.lineups .pl.bench{color:var(--muted)}

@@ -827,10 +827,10 @@ async function openMatch(evId, lg) {
     const hr = ro.find(r => String(r.team && r.team.id) === homeId) || ro[0]; const ar = ro.find(r => r !== hr);
     const col = r => {
       const xs = (r.roster || []).filter(p => p.starter);
-      const subs = (r.roster || []).filter(p => !p.starter && p.subbedIn);
+      const subs = (r.roster || []).filter(p => !p.starter).sort((x, y) => (y.subbedIn ? 1 : 0) - (x.subbedIn ? 1 : 0));
       return `<div class="col"><h4>${esc(teamName(r.team))}${r.formation ? ' · ' + esc(r.formation) : ''}</h4>
         ${xs.map(p => `<div class="pl"><b>${esc(p.jersey || '')}</b>${esc(p.athlete && (p.athlete.shortName || p.athlete.displayName))}${p.subbedOut ? ' 🔻' : ''}</div>`).join('')}
-        ${subs.length ? `<h4 style="margin-top:10px">Entraron</h4>${subs.map(p => `<div class="pl"><b>${esc(p.jersey || '')}</b>${esc(p.athlete && (p.athlete.shortName || p.athlete.displayName))}</div>`).join('')}` : ''}</div>`;
+        ${subs.length ? `<h4 style="margin-top:10px">Banquillo</h4>${subs.map(p => `<div class="pl${p.subbedIn ? '' : ' bench'}"><b>${esc(p.jersey || '')}</b>${esc(p.athlete && (p.athlete.shortName || p.athlete.displayName))}${p.subbedIn ? ' 🔺' : ''}</div>`).join('')}` : ''}</div>`;
     };
     h += `<div class="card"><div class="card-h">Alineaciones</div><div class="lineups">${col(hr)}${col(ar)}</div></div>`;
   }
