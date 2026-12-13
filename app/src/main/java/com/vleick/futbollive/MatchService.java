@@ -126,9 +126,25 @@ public class MatchService extends Service {
         return s == null ? "0" : String.valueOf(s);
     }
 
+    /** ESPN a veces añade el gol a la lista antes que al marcador: se usa el mayor de los dos. */
+    static String liveScore(JSONObject ev, JSONObject competitor) {
+        int s;
+        try { s = Integer.parseInt(score(competitor).trim()); } catch (Exception e) { return score(competitor); }
+        String id = tid(competitor);
+        int goals = 0;
+        JSONArray det = comp0(ev).optJSONArray("details");
+        if (det != null) for (int i = 0; i < det.length(); i++) {
+            JSONObject d = det.optJSONObject(i);
+            if (d == null || !d.optBoolean("scoringPlay") || d.optBoolean("ownGoal") || d.optBoolean("shootout")) continue;
+            JSONObject t = d.optJSONObject("team");
+            if (t != null && id.equals(t.optString("id"))) goals++;
+        }
+        return String.valueOf(Math.max(s, goals));
+    }
+
     private String line(JSONObject ev) {
         JSONObject h = side(ev, "home"), a = side(ev, "away");
-        return tname(h) + " " + score(h) + "-" + score(a) + " " + tname(a);
+        return tname(h) + " " + liveScore(ev, h) + "-" + liveScore(ev, a) + " " + tname(a);
     }
 
     // ---------- bucle principal ----------

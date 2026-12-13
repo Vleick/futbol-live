@@ -163,7 +163,7 @@ const STATUS_ES = {
 };
 function maxGoals(score, details, team) {
   if (score === '' || score == null || !details || !team) return score;
-  const g = details.filter(x => x.scoringPlay && !x.ownGoal && x.team && String(x.team.id) === String(team.id)).length;
+  const g = details.filter(x => x.scoringPlay && !x.ownGoal && !x.shootout && x.team && String(x.team.id) === String(team.id)).length;
   return g > +score ? String(g) : score;
 }
 function normalize(ev, leagueId) {
