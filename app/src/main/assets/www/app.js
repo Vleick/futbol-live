@@ -349,11 +349,7 @@ async function renderMadrid(id, silent) {
       <div class="rm-sub">${sub}</div></div>
       <button class="fav-btn" onclick="openFavPicker()" aria-label="Cambiar equipo"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
     </div>
-    ${compsIn.length > 1 ? (() => {
-      const pill = (c, cls) => `<button class="hc ${cls} ${c === hc ? 'active' : ''}" data-hc="${esc(c)}">${LOGOS[c] ? `<img class="lg" src="${esc(LOGOS[c])}" alt="" onerror="this.remove()">` : ''}<span>${esc(cls === 'main' ? (COMP_NAMES[c] || c) : (shortC[c] || COMP_NAMES[c] || c))}</span></button>`;
-      const rest = compsIn.filter(c => c !== FAV.league);
-      return `<div class="hero-comps">${pill(FAV.league, 'main')}<div class="hero-sub" style="grid-template-columns:repeat(${rest.length},minmax(0,1fr))">${rest.map(c => pill(c, 'sub')).join('')}</div></div>`;
-    })() : ''}
+    ${compsIn.length > 1 ? `<div class="hero-comps">${compsIn.map(c => `<button class="hc ${c === hc ? 'active' : ''}" data-hc="${esc(c)}">${LOGOS[c] ? `<img class="lg" src="${esc(LOGOS[c])}" alt="" onerror="this.remove()">` : ''}${esc(shortC[c] || COMP_NAMES[c] || c)}</button>`).join('')}</div>` : ''}
     <div class="rm-stats">${tiles.map(([v, l, k]) => `<div class="rm-stat ${k === 'pos' ? 'pos' : ''}"><b${k === 'w' ? ' style="color:var(--win)"' : k === 'l' ? ' style="color:var(--loss)"' : ''}>${esc(v)}</b><span>${l}</span></div>`).join('')}</div>
     ${form.length ? `<div class="form">Racha: ${form.map(r => `<i class="f-${r}">${{ W: 'V', D: 'E', L: 'D' }[r]}</i>`).join('')}</div>` : ''}
     ${entry ? `<div class="form">Goles: ${esc(S.pointsFor)} a favor · ${esc(S.pointsAgainst)} en contra · DG ${esc(S.pointDifferential)}</div>`
