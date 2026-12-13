@@ -200,7 +200,7 @@ img.lg{width:18px;height:18px;object-fit:contain;display:inline-block;vertical-a
 .tv-row:last-child{border-bottom:0}
 .tv-row small{color:var(--muted);font-size:11px}
 
-.hero-comps{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px;position:relative;z-index:1}
+.hero-comps{display:flex;flex-direction:column;gap:6px;margin-top:14px;position:relative;z-index:1}
 .hero-comps::-webkit-scrollbar{display:none}
 .hc{flex:none;display:flex;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;background:rgba(255,255,255,.08);color:#c9cfe0;font-size:12px;border:1px solid transparent}
 .hc.active{background:rgba(254,190,16,.18);border-color:rgba(254,190,16,.6);color:#fff;font-weight:700}
@@ -221,4 +221,9 @@ img.lg{width:18px;height:18px;object-fit:contain;display:inline-block;vertical-a
 .rv-add{width:100%;padding:8px;border-radius:10px;background:var(--card2);color:var(--accent);font-weight:600}
 .lineups .pl.bench{color:var(--muted)}
 .live-note{font-size:12px;color:var(--live);margin:0 4px 10px;display:flex;align-items:center;gap:4px}
-.hero-comps .hc{flex:1 1 auto;justify-content:center}
+.hc.main{justify-content:center;padding:9px 12px;font-size:14px}
+.hc.main img.lg{width:20px;height:20px}
+.hero-sub{display:grid;gap:6px}
+.hc.sub{justify-content:center;padding:5px 6px;font-size:11px;min-width:0}
+.hc.sub img.lg{width:13px;height:13px}
+.hc span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
