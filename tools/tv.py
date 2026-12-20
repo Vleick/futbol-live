@@ -33,6 +33,7 @@ def provider(c):
     return 'otro'
 
 html = get('https://www.futbolenlatv.es/')
+open(os.path.join(out, 'raw.html'), 'w').write(html)
 s = BeautifulSoup(html, 'html.parser')
 matches = []
 for td in s.select('td.canales'):
