@@ -195,8 +195,18 @@ const isRM = m => String(m.home.team.id) === String(FAV.id) || String(m.away.tea
 let TV = null;
 function loadTV() {
   return getJSON('https://raw.githubusercontent.com/Vleick/futbol-live/tv-data/tv.json', 30 * 60000)
-    .then(d => { TV = (d && d.matches || []).map(x => Object.assign(x, { ts: Date.parse(x.t), th: toks(x.h), ta: toks(x.a) })); return TV; })
-    .catch(() => TV);
+    .then(d => {
+      let list = (d && d.matches) || [];
+      // si la descarga viene vacía (la web de origen falló), se usa la última buena guardada
+      if (list.length) { try { localStorage.setItem('tvCache', JSON.stringify(list)); } catch (e) { } }
+      else { try { list = JSON.parse(localStorage.getItem('tvCache') || '[]'); } catch (e) { } }
+      TV = list.map(x => Object.assign(x, { ts: Date.parse(x.t), th: toks(x.h), ta: toks(x.a) }));
+      return TV;
+    })
+    .catch(() => {
+      if (!TV) { try { TV = JSON.parse(localStorage.getItem('tvCache') || '[]').map(x => Object.assign(x, { ts: Date.parse(x.t), th: toks(x.h), ta: toks(x.a) })); } catch (e) { } }
+      return TV;
+    });
 }
 function tvFor(m) {
   if (!TV || !m || !m.home || m.state === 'post') return null;

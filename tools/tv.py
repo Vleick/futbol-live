@@ -32,27 +32,56 @@ def provider(c):
     if 'DISNEY' in u or 'ESPN' in u: return 'disney'
     return 'otro'
 
-html = get('https://www.futbolenlatv.es/')
-open(os.path.join(out, 'raw.html'), 'w').write(html)
-s = BeautifulSoup(html, 'html.parser')
+def parse(html):
+  s = BeautifulSoup(html, 'html.parser')
+  matches = []
+  for td in s.select('td.canales'):
+      tr = td.find_parent('tr')
+      if tr is None: continue
+      sd = td.select_one('meta[itemprop=startDate]')
+      url = td.select_one('meta[itemprop=url]')
+      h = tr.select_one('td.local span[title]')
+      a = tr.select_one('td.visitante span[title]')
+      if not (sd and h and a): continue
+      comp = url['content'].rstrip('/').split('/')[-1] if url else ''
+      if comp not in COMPS: continue
+      raw = [li.get('title') or li.get_text(' ', strip=True) for li in td.select('ul.listaCanales li')]
+      chans, seen = [], set()
+      for c in raw:
+          if not c or SKIP.search(c): continue
+          c = clean(c)
+          if c and c not in seen:
+              seen.add(c); chans.append({'n': c, 'p': provider(c)})
+      matches.append({'t': sd['content'] + 'Z', 'c': comp, 'h': h['title'], 'a': a['title'], 'ch': chans})
+
+  return matches
+
+# La web a veces devuelve una página sin la programación: se reintenta varias veces
+import time
 matches = []
-for td in s.select('td.canales'):
-    tr = td.find_parent('tr')
-    sd = td.select_one('meta[itemprop=startDate]')
-    url = td.select_one('meta[itemprop=url]')
-    h = tr.select_one('td.local span[title]')
-    a = tr.select_one('td.visitante span[title]')
-    if not (sd and h and a): continue
-    comp = url['content'].rstrip('/').split('/')[-1] if url else ''
-    if comp not in COMPS: continue
-    raw = [li.get('title') or li.get_text(' ', strip=True) for li in td.select('ul.listaCanales li')]
-    chans, seen = [], set()
-    for c in raw:
-        if not c or SKIP.search(c): continue
-        c = clean(c)
-        if c and c not in seen:
-            seen.add(c); chans.append({'n': c, 'p': provider(c)})
-    matches.append({'t': sd['content'] + 'Z', 'c': comp, 'h': h['title'], 'a': a['title'], 'ch': chans})
+for intento in range(4):
+    try:
+        matches = parse(get('https://www.futbolenlatv.es/'))
+    except Exception as e:
+        print('error', e)
+    if len(matches) >= 5: break
+    time.sleep(25)
+
+# Se conservan los partidos aún pendientes de la versión anterior que no hayan salido ahora
+try:
+    prev = json.loads(get('https://raw.githubusercontent.com/Vleick/futbol-live/tv-data/tv.json?t=%d' % time.time())).get('matches', [])
+except Exception:
+    prev = []
+now = datetime.datetime.now(datetime.timezone.utc)
+keys = {(m['h'], m['a'], m['t'][:10]) for m in matches}
+for m in prev:
+    try:
+        t = datetime.datetime.fromisoformat(m['t'].replace('Z', '+00:00'))
+    except Exception:
+        continue
+    if t > now - datetime.timedelta(hours=3) and (m['h'], m['a'], m['t'][:10]) not in keys:
+        matches.append(m)
+matches.sort(key=lambda m: m['t'])
 
 json.dump({'updated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'matches': matches},
           open(os.path.join(out, 'tv.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
